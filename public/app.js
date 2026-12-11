@@ -441,7 +441,7 @@ function updateMessageNotice(inbox) {
   if (nativeIncoming === undefined) nativeIncoming = newest;
   if (preferences.messageNotifications && newest > nativeIncoming && notificationPort && inbox.some(thread => thread.latestIncoming > nativeIncoming && thread.unread)) {
     const newestMessage = inbox.find(thread => thread.latestIncoming > nativeIncoming && thread.unread);
-    notificationPort.postMessage(JSON.stringify({type:'new-message',id:newestMessage?.latestIncoming || newest,sound:preferences.messageSound,preview:preferences.messagePreview,text:newestMessage?.body || 'Bạn có tin nhắn mới'}));
+    notificationPort.postMessage(JSON.stringify({type:'new-message',id:newestMessage?.latestIncoming || newest,sound:preferences.messageSound,preview:preferences.messagePreview,senderName:person(newestMessage?.peer)?.name || 'Gặp',text:newestMessage?.body || 'Bạn có tin nhắn mới'}));
   }
   nativeIncoming = newest;
   if (!preferences.messageNotifications) { latestIncoming = newest; return; }

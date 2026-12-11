@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class CallForegroundService extends Service {
     private static final String PREFS = "gap-background-session";
-    private static final String CHANNEL = "gap-background-connection";
+    private static final String CHANNEL = "gap-background-connection-v2";
     private static final String CALL_CHANNEL = "gap-messages-call-v5-sound";
     private static final String CALL_SILENT_CHANNEL = "gap-messages-call-v5-silent";
     private static final String MESSAGE_CHANNEL = "gap-messages-message-v5-sound";
@@ -114,9 +114,10 @@ public final class CallForegroundService extends Service {
         running = true;
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26 && manager != null) {
-            NotificationChannel background = new NotificationChannel(CHANNEL,"Kết nối Gặp",NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel background = new NotificationChannel(CHANNEL,"Dịch vụ nền Gặp",NotificationManager.IMPORTANCE_LOW);
             background.setSound(null,null);
             background.setShowBadge(false);
+            background.setDescription("Thông báo trạng thái im lặng để Android duy trì nhận cuộc gọi và tin nhắn nền.");
             manager.createNotificationChannel(background);
             NotificationChannel calls = new NotificationChannel(CALL_CHANNEL,"Cuộc gọi đến",NotificationManager.IMPORTANCE_HIGH);
             calls.setSound(Uri.parse("android.resource://"+getPackageName()+"/"+R.raw.call_ringtone),
@@ -143,7 +144,7 @@ public final class CallForegroundService extends Service {
             ? new Notification.Builder(this,CHANNEL) : new Notification.Builder(this);
         boolean callActive = p.getBoolean("call-active",false);
         Notification notification = builder.setSmallIcon(R.drawable.message_notification)
-            .setContentTitle("Gặp").setContentText(callActive?"Đang giữ kết nối cuộc gọi":"Đang giữ kết nối tin nhắn và cuộc gọi")
+            .setContentTitle("Gặp").setContentText(" ")
             .setCategory(Notification.CATEGORY_SERVICE).setOnlyAlertOnce(true).setOngoing(true).build();
         if (Build.VERSION.SDK_INT >= 29) {
             int type = p.getString("token","").isEmpty()?0:ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
@@ -181,7 +182,7 @@ public final class CallForegroundService extends Service {
                     .putBoolean("message-notifications",settings.optBoolean("messageNotifications",true))
                     .putBoolean("message-preview",settings.optBoolean("messagePreview",true)).apply();
             }
-            processMessages(state.optJSONArray("messages"));
+            processMessages(state.optJSONArray("messages"),state.optJSONArray("people"));
         } catch (Exception ignored) {
         } finally { if (connection!=null) connection.disconnect(); }
     }
@@ -248,7 +249,6 @@ public final class CallForegroundService extends Service {
             .setCategory(Notification.CATEGORY_CALL).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(false).setOngoing(true)
             .setPriority(Notification.PRIORITY_MAX);
-        builder.setFullScreenIntent(open,true);
         if (!withSound && Build.VERSION.SDK_INT < 26) builder.setSound(null);
         if (Build.VERSION.SDK_INT >= 31) {
             Person caller = new Person.Builder().setName(name).setImportant(true).build();
@@ -278,7 +278,7 @@ public final class CallForegroundService extends Service {
         clearCallNotification(this,callId);
     }
 
-    private void processMessages(JSONArray messages) throws Exception {
+    private void processMessages(JSONArray messages, JSONArray people) throws Exception {
         if (messages == null) return;
         SharedPreferences p = prefs(this);
         long cursor = p.getLong("message-cursor",0), newest = cursor;
@@ -290,20 +290,21 @@ public final class CallForegroundService extends Service {
         }
         if (latest!=null && !p.getBoolean("visible",true) && p.getBoolean("message-notifications",true)) {
             String text = p.getBoolean("message-preview",true)?latest.optString("body","Bạn có tin nhắn mới"):"Bạn có tin nhắn mới";
-            showMessage(text,latest.optLong("id",0),p.getBoolean("message-sound",true));
+            showMessage(callerName(latest.optString("sender",""),people),text,
+                latest.optLong("id",0),p.getBoolean("message-sound",true));
         }
         if (newest>cursor) p.edit().putLong("message-cursor",newest).apply();
     }
 
-    public static void showMessageNotification(Context context, String text, long messageId, boolean withSound) {
-        showMessageNotificationInternal(context,text,messageId,withSound);
+    public static void showMessageNotification(Context context, String title, String text, long messageId, boolean withSound) {
+        showMessageNotificationInternal(context,title,text,messageId,withSound);
     }
 
-    private void showMessage(String text, long messageId, boolean withSound) {
-        showMessageNotificationInternal(this,text,messageId,withSound);
+    private void showMessage(String title, String text, long messageId, boolean withSound) {
+        showMessageNotificationInternal(this,title,text,messageId,withSound);
     }
 
-    private static void showMessageNotificationInternal(Context context, String text, long messageId, boolean withSound) {
+    private static void showMessageNotificationInternal(Context context, String title, String text, long messageId, boolean withSound) {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null || (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled())) return;
@@ -315,7 +316,7 @@ public final class CallForegroundService extends Service {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(context,withSound?MESSAGE_CHANNEL:MESSAGE_SILENT_CHANNEL) : new Notification.Builder(context);
         if (Build.VERSION.SDK_INT < 26 && withSound) builder.setSound(Uri.parse("android.resource://"+context.getPackageName()+"/"+R.raw.new_message));
-        manager.notify(MESSAGE_ID,builder.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
+        manager.notify(MESSAGE_ID,builder.setSmallIcon(R.drawable.message_notification).setContentTitle(title)
             .setContentText(text).setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(false).setPriority(Notification.PRIORITY_HIGH).build());
     }
