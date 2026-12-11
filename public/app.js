@@ -527,8 +527,16 @@ async function sendChatMessage(form) {
 async function actOnMessage(button,action) {
   const id = Number(button.dataset.id);
   if (!Number.isSafeInteger(id) || id<1) return;
+  button.closest('.message-actions')?.removeAttribute('open');
   try {
     await api('message-action',{id,action});
+    if (action==='recall' && state) {
+      state.messages = state.messages.map(message => message.id===id
+        ? {...message,body:'Tin nhắn đã thu hồi',recalledAt:Date.now(),media:null,mediaKind:null,mediaDuration:0}
+        : message);
+      update();
+    }
+    await refresh();
     await refresh();
     inform(action==='delete'?'Đã xóa tin nhắn ở phía bạn.':'Đã thu hồi tin nhắn.');
   } catch (error) { inform(error.message); }
