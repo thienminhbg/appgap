@@ -320,21 +320,13 @@ main[data-screen=feed] { padding-top: 14px }
 #photo-editor-dialog .row.spread h2 { margin: 0 }
 #photo-editor-dialog .row.spread form { margin: 0 }
 #photo-editor-form { margin-top: 14px }
-.photo-crop-viewport { position: relative; width: 100%; aspect-ratio: 3 / 1; overflow: hidden; margin: 0 auto 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(120deg,#e3d4ff,#f5cce7) }
+.photo-crop-viewport { position: relative; width: min(100%,360px); aspect-ratio: 3 / 1; overflow: hidden; margin: 0 auto 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(120deg,#e3d4ff,#f5cce7); touch-action: none; user-select: none; cursor: grab }
+.photo-crop-viewport:active { cursor: grabbing }
 .photo-crop-viewport[data-kind="avatar"] { width: min(100%, 360px); aspect-ratio: 1; border-radius: 50% }
-.photo-crop-viewport img { position: absolute; display: block; max-width: none; max-height: none; object-fit: fill }
+.photo-crop-viewport img { position: absolute; display: block; max-width: none; max-height: none; object-fit: fill; pointer-events: none; user-select: none }
 .photo-crop-viewport p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 16px; color: var(--muted); text-align: center }
-.photo-upload-control { display: block; margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 650 }
-.photo-upload-control input[type=file] { color: inherit; font-weight: 450 }
-.photo-position-control { display: grid; justify-items: center; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 14px }
-.photo-position-control legend { padding: 0 6px; font-weight: 650 }
-.photo-position-grid { display: grid; grid-template-columns: repeat(3, 42px); gap: 4px }
-.photo-position-grid button { min-height: 38px; padding: 4px; font-size: 20px }
-.photo-position-grid button[aria-pressed="true"] { background: var(--accent); color: white }
-.photo-zoom-control { margin-top: 14px }
-.photo-zoom-row { display: flex; align-items: center; gap: 12px; margin-top: 4px }
-.photo-zoom-row input { flex: 1; accent-color: var(--accent) }
-.photo-zoom-row output { min-width: 44px; color: var(--muted); text-align: right }
+.photo-crop-hint { position: absolute; right: 6px; bottom: 6px; left: 6px; padding: 4px 7px; border-radius: 10px; background: #241a3bbd; color: #fff; font-size: .7rem; line-height: 1.35; text-align: center; pointer-events: none }
+.photo-upload-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 #reaction-filter { display: block; margin-top: 4px; padding: 7px; font: inherit }
 #reaction-people, #follower-people { margin: 0 0 10px; padding: 0; list-style: none }
 #reaction-people li, #follower-people li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line) }

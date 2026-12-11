@@ -71,28 +71,12 @@
         <form method="dialog"><button aria-label="Đóng chỉnh sửa ảnh">×</button></form>
       </div>
       <form id="photo-editor-form">
-        <div id="photo-crop-viewport" class="photo-crop-viewport" data-kind="avatar">
-          <img id="photo-crop-image" alt="Xem trước ảnh đã căn chỉnh" hidden>
-          <p id="photo-crop-empty" role="status">Chọn ảnh để bắt đầu chỉnh.</p>
+        <div id="photo-crop-viewport" class="photo-crop-viewport" data-kind="avatar" role="button" tabindex="0" aria-label="Chạm đúp để tải ảnh lên, kéo để căn vị trí, vuốt hai ngón để thu phóng">
+          <img id="photo-crop-image" alt="Xem trước ảnh đã căn chỉnh" draggable="false" hidden>
+          <p id="photo-crop-empty" role="status">Chạm đúp vào đây để chọn ảnh.</p>
+          <span class="photo-crop-hint">Chạm đúp để tải ảnh · Kéo để căn · Vuốt hai ngón để thu phóng</span>
         </div>
-        <label class="profile-photo-control photo-upload-control">Tải ảnh lên<input id="photo-editor-upload" type="file" accept="image/jpeg,image/png,image/webp"></label>
-        <fieldset class="photo-position-control">
-          <legend>Căn lề ảnh</legend>
-          <div id="photo-position-grid" class="photo-position-grid">
-            <button type="button" data-action="photo-align" data-position="0,0" aria-label="Căn trái trên" aria-pressed="false">↖</button>
-            <button type="button" data-action="photo-align" data-position="0.5,0" aria-label="Căn giữa trên" aria-pressed="false">↑</button>
-            <button type="button" data-action="photo-align" data-position="1,0" aria-label="Căn phải trên" aria-pressed="false">↗</button>
-            <button type="button" data-action="photo-align" data-position="0,0.5" aria-label="Căn trái giữa" aria-pressed="false">←</button>
-            <button type="button" data-action="photo-align" data-position="0.5,0.5" aria-label="Căn giữa" aria-pressed="true">•</button>
-            <button type="button" data-action="photo-align" data-position="1,0.5" aria-label="Căn phải giữa" aria-pressed="false">→</button>
-            <button type="button" data-action="photo-align" data-position="0,1" aria-label="Căn trái dưới" aria-pressed="false">↙</button>
-            <button type="button" data-action="photo-align" data-position="0.5,1" aria-label="Căn giữa dưới" aria-pressed="false">↓</button>
-            <button type="button" data-action="photo-align" data-position="1,1" aria-label="Căn phải dưới" aria-pressed="false">↘</button>
-          </div>
-        </fieldset>
-        <label class="photo-zoom-control">Cắt ảnh · Thu phóng
-          <span class="photo-zoom-row"><input id="photo-crop-zoom" type="range" min="100" max="300" step="1" value="100"><output id="photo-crop-zoom-value" for="photo-crop-zoom">100%</output></span>
-        </label>
+        <input id="photo-editor-upload" class="photo-upload-input" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Chọn ảnh tải lên">
         <div class="profile-editor-actions"><button class="primary" type="submit" disabled>Áp dụng ảnh</button></div>
       </form>
     </dialog>

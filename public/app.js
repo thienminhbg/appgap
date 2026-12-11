@@ -16,8 +16,6 @@ const photoEditorUpload = document.querySelector('#photo-editor-upload');
 const photoCropImage = document.querySelector('#photo-crop-image');
 const photoCropViewport = document.querySelector('#photo-crop-viewport');
 const photoCropEmpty = document.querySelector('#photo-crop-empty');
-const photoCropZoom = document.querySelector('#photo-crop-zoom');
-const photoCropZoomValue = document.querySelector('#photo-crop-zoom-value');
 const reactorFilter = document.querySelector('#reaction-filter');
 const settingsDialog = document.querySelector('#settings-dialog');
 const settingsTrigger = document.querySelector('#settings-trigger');
@@ -33,6 +31,8 @@ let markedRead = 0, replyTo, postReturn, attachmentUrl;
 let profilePeer = '', latestIncoming, messageNoticeTimer, deliveryRequest;
 let photoKind = '', photoSource, photoPreviewUrl = '', photoLoad = 0;
 let photoAlignment = {x:.5,y:.5,zoom:1};
+const photoPointers = new Map();
+let photoGestureMoved = false, photoGestureMulti = false, photoLastTap = null, photoPinchStart = null;
 let callClock;
 let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
@@ -726,6 +726,100 @@ function renderPhotoCropPreview() {
   photoCropImage.style.left = (-geometry.x*scale)+'px';
   photoCropImage.style.top = (-geometry.y*scale)+'px';
 }
+const clamp01 = value => Math.max(0,Math.min(1,value));
+function startPhotoPinch() {
+  const points = [...photoPointers.values()];
+  if (points.length < 2 || !photoSource) return;
+  const [a,b] = points;
+  const rect = photoCropViewport.getBoundingClientRect();
+  const centerX = (a.x+b.x)/2, centerY = (a.y+b.y)/2;
+  const geometry = photoCropGeometry();
+  photoPinchStart = {
+    distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)), zoom:photoAlignment.zoom, rect,
+    centerX,centerY,
+    focalX:geometry.x+(centerX-rect.left)*geometry.cropWidth/rect.width,
+    focalY:geometry.y+(centerY-rect.top)*geometry.cropHeight/rect.height
+  };
+}
+function movePhotoPinch() {
+  if (!photoPinchStart || photoPointers.size < 2 || !photoSource) return;
+  const [a,b] = [...photoPointers.values()];
+  const centerX = (a.x+b.x)/2, centerY = (a.y+b.y)/2;
+  const ratio = Math.hypot(a.x-b.x,a.y-b.y)/photoPinchStart.distance;
+  photoAlignment.zoom = Math.max(1,Math.min(3,photoPinchStart.zoom*ratio));
+  const geometry = photoCropGeometry();
+  const {rect,focalX,focalY} = photoPinchStart;
+  const originX = focalX-(centerX-rect.left)*geometry.cropWidth/rect.width;
+  const originY = focalY-(centerY-rect.top)*geometry.cropHeight/rect.height;
+  photoAlignment.x = geometry.cropWidth >= photoSource.width ? .5 : clamp01(originX/(photoSource.width-geometry.cropWidth));
+  photoAlignment.y = geometry.cropHeight >= photoSource.height ? .5 : clamp01(originY/(photoSource.height-geometry.cropHeight));
+  renderPhotoCropPreview();
+}
+photoCropViewport.addEventListener('pointerdown',event => {
+  event.preventDefault();
+  photoCropViewport.setPointerCapture(event.pointerId);
+  photoPointers.set(event.pointerId,{x:event.clientX,y:event.clientY,lastX:event.clientX,lastY:event.clientY,startX:event.clientX,startY:event.clientY});
+  if (photoPointers.size === 1) {
+    photoGestureMoved = false;
+    photoGestureMulti = false;
+    photoPinchStart = null;
+  } else {
+    photoGestureMoved = true;
+    photoGestureMulti = true;
+    startPhotoPinch();
+  }
+});
+photoCropViewport.addEventListener('pointermove',event => {
+  const point = photoPointers.get(event.pointerId);
+  if (!point) return;
+  event.preventDefault();
+  point.x = event.clientX;
+  point.y = event.clientY;
+  if (Math.hypot(point.x-point.startX,point.y-point.startY)>5) photoGestureMoved = true;
+  if (photoPointers.size >= 2) {
+    movePhotoPinch();
+  } else if (photoSource) {
+    const geometry = photoCropGeometry();
+    const rect = photoCropViewport.getBoundingClientRect();
+    const scale = rect.width/geometry.cropWidth;
+    const deltaX = point.x-point.lastX, deltaY = point.y-point.lastY;
+    const availableX = photoSource.width-geometry.cropWidth;
+    const availableY = photoSource.height-geometry.cropHeight;
+    if (availableX>0) photoAlignment.x = clamp01(photoAlignment.x-deltaX/(scale*availableX));
+    if (availableY>0) photoAlignment.y = clamp01(photoAlignment.y-deltaY/(scale*availableY));
+    renderPhotoCropPreview();
+  }
+  point.lastX = point.x;
+  point.lastY = point.y;
+});
+function finishPhotoPointer(event,cancelled=false) {
+  const point = photoPointers.get(event.pointerId);
+  if (!point) return;
+  photoPointers.delete(event.pointerId);
+  if (photoPointers.size === 1) {
+    const remaining = photoPointers.values().next().value;
+    remaining.lastX = remaining.x;
+    remaining.lastY = remaining.y;
+    photoPinchStart = null;
+  }
+  if (photoPointers.size) return;
+  if (!cancelled && !photoGestureMoved && !photoGestureMulti) {
+    const now = Date.now();
+    if (photoLastTap && now-photoLastTap.time<450 && Math.hypot(event.clientX-photoLastTap.x,event.clientY-photoLastTap.y)<42) {
+      photoLastTap = null;
+      photoEditorUpload.click();
+    } else photoLastTap = {time:now,x:event.clientX,y:event.clientY};
+  } else photoLastTap = null;
+  photoPinchStart = null;
+}
+photoCropViewport.addEventListener('pointerup',event => finishPhotoPointer(event));
+photoCropViewport.addEventListener('pointercancel',event => finishPhotoPointer(event,true));
+photoCropViewport.addEventListener('keydown',event => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    photoEditorUpload.click();
+  }
+});
 function setPhotoSource(bitmap,blob) {
   releasePhotoSource();
   photoSource = bitmap;
@@ -735,6 +829,7 @@ function setPhotoSource(bitmap,blob) {
   photoCropImage.hidden = false;
   photoCropEmpty.hidden = true;
   photoEditorForm.querySelector('button.primary').disabled = false;
+  photoCropViewport.setAttribute('aria-label','Chạm đúp để tải ảnh lên, kéo để căn vị trí, vuốt hai ngón để thu phóng');
   requestAnimationFrame(renderPhotoCropPreview);
 }
 async function openPhotoEditor(kind) {
@@ -743,12 +838,7 @@ async function openPhotoEditor(kind) {
   photoEditorTitle.textContent = kind === 'avatar' ? 'Chỉnh ảnh đại diện' : 'Chỉnh ảnh bìa';
   photoAlignment = {x:.5,y:.5,zoom:1};
   photoCropViewport.dataset.kind = kind;
-  photoCropZoom.value = '100';
-  photoCropZoomValue.value = '100%';
-  photoCropZoomValue.textContent = '100%';
-  for (const button of photoEditorForm.querySelectorAll('[data-action="photo-align"]')) {
-    button.setAttribute('aria-pressed',String(button.dataset.position === '0.5,0.5'));
-  }
+  photoLastTap = null;
   photoEditorUpload.value = '';
   photoEditorForm.querySelector('button.primary').disabled = true;
   photoCropEmpty.textContent = 'Chọn ảnh để bắt đầu chỉnh.';
@@ -787,6 +877,7 @@ async function loadPhotoFile(input) {
     bitmap.close();
     return;
   }
+  photoAlignment = {x:.5,y:.5,zoom:1};
   setPhotoSource(bitmap,file);
 }
 photoCropImage.addEventListener('load',renderPhotoCropPreview);
@@ -794,12 +885,6 @@ photoEditorDialog.addEventListener('close',() => {
   photoLoad++;
   releasePhotoSource();
   photoKind = '';
-});
-photoCropZoom.addEventListener('input',() => {
-  photoAlignment.zoom = Number(photoCropZoom.value)/100;
-  photoCropZoomValue.value = photoCropZoom.value+'%';
-  photoCropZoomValue.textContent = photoCropZoom.value+'%';
-  renderPhotoCropPreview();
 });
 window.addEventListener('resize',renderPhotoCropPreview);
 document.addEventListener('change',async event => {
@@ -945,16 +1030,6 @@ document.addEventListener('click',async event => {
         }
         break;
       case 'edit-profile-photo': await openPhotoEditor(button.dataset.kind); break;
-      case 'photo-align': {
-        const [x,y] = button.dataset.position.split(',').map(Number);
-        photoAlignment.x = x;
-        photoAlignment.y = y;
-        for (const option of photoEditorForm.querySelectorAll('[data-action="photo-align"]')) {
-          option.setAttribute('aria-pressed',String(option === button));
-        }
-        renderPhotoCropPreview();
-        break;
-      }
       case 'profile-posts': main.querySelector('.profile-wall')?.scrollIntoView({block:'start'}); break;
       case 'back-inbox': closeConversation(); break;
       case 'open-notice':
