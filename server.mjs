@@ -308,11 +308,11 @@ createServer(async (req, res) => {
       let attachment;
       const contentType = req.headers['content-type'] || '';
       if (contentType.startsWith('multipart/form-data;')) {
-        const limit = 4*1024*1024;
+        const limit = 20*1024*1024;
         const bytes = await readBytes(req,limit+16*1024);
         if (!bytes) {
           req.resume();
-          return json(res,413,{error:'Ảnh hoặc GIF phải nhỏ hơn 4 MB.'});
+          return json(res,413,{error:'Ảnh hoặc GIF được tối đa 20 MB.'});
         }
         let fields;
         try { fields = await new Response(bytes,{headers:{'Content-Type':contentType}}).formData(); }
@@ -320,7 +320,7 @@ createServer(async (req, res) => {
         content = clean(fields.get('body'),1000);
         const file = fields.get('media');
         if (file instanceof File && file.size > 0) {
-          if (file.size > limit) return json(res,413,{error:'Ảnh hoặc GIF phải nhỏ hơn 4 MB.'});
+          if (file.size > limit) return json(res,413,{error:'Ảnh hoặc GIF được tối đa 20 MB.'});
           const data = Buffer.from(await file.arrayBuffer());
           const mime = imageMime(data);
           if (!mime) return json(res,400,{error:'Chọn ảnh JPG, PNG, WebP, GIF hoặc icon ICO.'});

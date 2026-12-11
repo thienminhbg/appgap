@@ -686,9 +686,9 @@ main.addEventListener('change',async event => {
   }
   if (!input.matches('input[type=file]')) return;
   if (input.name === 'media') {
-    if (input.files[0]?.size > 4*1024*1024) {
+    if (input.files[0]?.size > 20*1024*1024) {
       input.value = '';
-      inform('Ảnh, icon hoặc GIF phải nhỏ hơn 4 MB.');
+      inform('Ảnh, icon hoặc GIF được tối đa 20 MB.');
     }
     updateAttachment(input.files[0]);
     return;
