@@ -60,11 +60,14 @@ public final class CallForegroundService extends Service {
     public static void updateSession(Context context, String server, String token, long cursor,
             long messageCursor, boolean visible, boolean callSound, boolean messageSound, boolean messageNotifications, boolean messagePreview) {
         SharedPreferences p = prefs(context);
-        p.edit().putString("server",server).putString("token",token)
-            .putLong("signal-cursor",Math.max(cursor,p.getLong("signal-cursor",0)))
-            .putLong("message-cursor",Math.max(messageCursor,p.getLong("message-cursor",0)))
+        SharedPreferences.Editor edit = p.edit().putString("server",server).putString("token",token)
             .putBoolean("visible",visible).putBoolean("call-sound",callSound).putBoolean("message-sound",messageSound)
-            .putBoolean("message-notifications",messageNotifications).putBoolean("message-preview",messagePreview).apply();
+            .putBoolean("message-notifications",messageNotifications).putBoolean("message-preview",messagePreview);
+        // While hidden, leave cursors for the native poller; advancing them here can lose an alert
+        // if the WebView posts its notification message just before going to sleep.
+        if (visible) edit.putLong("signal-cursor",Math.max(cursor,p.getLong("signal-cursor",0)))
+            .putLong("message-cursor",Math.max(messageCursor,p.getLong("message-cursor",0)));
+        edit.apply();
         if (token == null || token.isEmpty()) {
             if (!p.getBoolean("call-active",false)) context.stopService(new Intent(context,CallForegroundService.class));
         } else ensureStarted(context);

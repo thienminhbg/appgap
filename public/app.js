@@ -44,7 +44,7 @@ let photoAlignment = {x:.5,y:.5,zoom:1};
 const photoPointers = new Map();
 let photoGestureMoved = false, photoGestureMulti = false, photoLastTap = null, photoPinchStart = null;
 let callClock;
-let chatAttachment = null, chatAttachmentUrl = '', voiceRecorder = null, voiceStream = null, voiceAudioContext = null, voiceSource = null, voiceProcessor = null, voiceMute = null, voicePcm = [], voicePcmSamples = 0, voiceSampleRate = 0, voiceTooLarge = false, voiceStartedAt = 0, voiceElapsedTimer = null;
+let chatAttachment = null, chatAttachmentUrl = '', voiceRecorder = null, voicePointerId = null, voiceReleaseRequested = false;
 const chatMediaUrls = new Map(), chatMediaPending = new Map();
 let chatMediaObserver = null, chatMediaEpoch = 0;
 let soundContext, callToneTimer, callToneMode = '', callToneNodes = [], lastTick = 0, lastTyping = 0;
@@ -240,7 +240,7 @@ function setChatAttachment(attachment) {
   preview.hidden = false;
 }
 function discardChatDraft() {
-  if (voiceRecorder?.state === 'recording') {
+  if (voiceRecorder) {
     stopVoiceRecording(true);
   }
   clearChatAttachment();
@@ -307,115 +307,134 @@ function observeChatMedia() {
     media.forEach(element => chatMediaObserver.observe(element));
   } else media.slice(-5).forEach(hydrateChatMedia);
 }
-async function toggleVoiceRecording(button) {
-  if (voiceRecorder?.state === 'recording') {
-    button.disabled = true;
-    stopVoiceRecording(false);
-    return;
-  }
-  if (!navigator.mediaDevices?.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) throw new Error('Thiết bị này chưa hỗ trợ ghi âm.');
-  voiceStream = await navigator.mediaDevices.getUserMedia({audio:true});
-  const AudioContext = window.AudioContext || window.webkitAudioContext;
-  voiceAudioContext = new AudioContext();
-  if (voiceAudioContext.state === 'suspended') await voiceAudioContext.resume();
-  voiceSampleRate = voiceAudioContext.sampleRate;
-  voicePcm = [];
-  voicePcmSamples = 0;
-  voiceTooLarge = false;
-  voiceRecorder = {state:'recording'};
-  voiceSource = voiceAudioContext.createMediaStreamSource(voiceStream);
-  voiceProcessor = voiceAudioContext.createScriptProcessor(4096,1,1);
-  voiceMute = voiceAudioContext.createGain();
-  voiceMute.gain.value = 0;
-  voiceProcessor.onaudioprocess = event => {
-    if (voiceRecorder?.state !== 'recording') return;
-    const samples = new Float32Array(event.inputBuffer.getChannelData(0));
-    voicePcm.push(samples);
-    voicePcmSamples += samples.length;
-    const estimatedBytes = Math.ceil(voicePcmSamples*24000/voiceSampleRate)*2+44;
-    if (estimatedBytes>audioRecordLimit) {
-      voiceTooLarge = true;
-      stopVoiceRecording(false);
+async function startVoiceRecording(button) {
+  if (voiceRecorder) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Thiết bị này chưa hỗ trợ ghi âm.');
+  const recording = {state:'starting',button,chunks:[],bytes:0,startedAt:0,stream:null,media:null,context:null,source:null,analyser:null,mute:null,timer:null,frame:0,cancelled:false,tooLarge:false,finished:false};
+  voiceRecorder = recording;
+  try {
+    recording.stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    if (voiceRecorder !== recording) { recording.stream.getTracks().forEach(track => track.stop()); return; }
+    const types = ['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'];
+    const mimeType = types.find(type => MediaRecorder.isTypeSupported?.(type));
+    recording.media = mimeType ? new MediaRecorder(recording.stream,{mimeType}) : new MediaRecorder(recording.stream);
+    recording.media.ondataavailable = event => {
+      if (!event.data?.size || recording.finished) return;
+      recording.chunks.push(event.data);
+      recording.bytes += event.data.size;
+      if (recording.bytes>audioRecordLimit && !recording.tooLarge) {
+        recording.tooLarge = true;
+        stopVoiceRecording(false);
+      }
+    };
+    recording.media.onstop = () => finishVoiceRecording(recording);
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (AudioContext) {
+      recording.context = new AudioContext();
+      if (recording.context.state === 'suspended') await recording.context.resume();
+      recording.source = recording.context.createMediaStreamSource(recording.stream);
+      recording.analyser = recording.context.createAnalyser();
+      recording.analyser.fftSize = 128;
+      recording.mute = recording.context.createGain();
+      recording.mute.gain.value = 0;
+      recording.source.connect(recording.analyser);
+      recording.analyser.connect(recording.mute);
+      recording.mute.connect(recording.context.destination);
     }
-  };
-  voiceSource.connect(voiceProcessor);
-  voiceProcessor.connect(voiceMute);
-  voiceMute.connect(voiceAudioContext.destination);
-  voiceStartedAt = Date.now();
-  voiceElapsedTimer = setInterval(() => {
-    const recordButton = main.querySelector('[data-action="record-audio"]');
-    if (!recordButton || voiceRecorder?.state !== 'recording') return;
-    const elapsed = formatAudioDuration((Date.now()-voiceStartedAt)/1000);
-    recordButton.textContent = '■ '+elapsed;
-    recordButton.setAttribute('aria-label','Dừng ghi âm '+elapsed);
-  },250);
-  button.classList.add('is-recording');
-  button.textContent = '■ 0:00';
-  inform('Đang ghi âm. Chạm nút micro để kết thúc.');
+    recording.startedAt = Date.now();
+    recording.state = 'recording';
+    button.classList.add('is-recording');
+    button.innerHTML = '<span class="recording-time">● 0:00</span><span class="record-wave" aria-hidden="true">'+Array.from({length:14},()=>'<i></i>').join('')+'</span>';
+    button.setAttribute('aria-label','Đang ghi âm. Thả để gửi.');
+    recording.media.start(200);
+    recording.timer = setInterval(() => {
+      if (voiceRecorder !== recording || recording.state !== 'recording') return;
+      const elapsed = formatAudioDuration((Date.now()-recording.startedAt)/1000);
+      const time = button.querySelector('.recording-time');
+      if (time) time.textContent = '● '+elapsed;
+      button.setAttribute('aria-label','Đang ghi âm '+elapsed+'. Thả để gửi.');
+    },100);
+    if (recording.analyser) drawVoiceWave(recording);
+    if (voiceReleaseRequested) stopVoiceRecording(false);
+  } catch (error) {
+    recording.stream?.getTracks().forEach(track => track.stop());
+    if (recording.context && recording.context.state!=='closed') void recording.context.close().catch(()=>{});
+    if (voiceRecorder === recording) voiceRecorder = null;
+    resetVoiceButton(button);
+    throw error;
+  }
+}
+function drawVoiceWave(recording) {
+  if (voiceRecorder !== recording || recording.state !== 'recording' || !recording.analyser) return;
+  const values = new Uint8Array(recording.analyser.fftSize);
+  recording.analyser.getByteTimeDomainData(values);
+  const bars = recording.button.querySelectorAll('.record-wave i');
+  const step = Math.max(1,Math.floor(values.length/bars.length));
+  bars.forEach((bar,index) => {
+    let energy = 0;
+    for (let i=index*step;i<Math.min(values.length,(index+1)*step);i++) energy += Math.abs(values[i]-128);
+    const height = Math.max(3,Math.min(22,3+Math.round(energy/step*.65)));
+    bar.style.height = height+'px';
+  });
+  recording.frame = requestAnimationFrame(() => drawVoiceWave(recording));
+}
+function resetVoiceButton(button) {
+  if (!button?.isConnected) return;
+  button.classList.remove('is-recording','is-uploading');
+  button.textContent = '🎙';
+  button.setAttribute('aria-label','Nhấn giữ để ghi âm và thả để gửi');
+  button.disabled = false;
 }
 function stopVoiceRecording(discard) {
-  if (!voiceRecorder) return;
-  voiceRecorder.state = 'inactive';
-  clearInterval(voiceElapsedTimer);
-  voiceElapsedTimer = null;
-  const duration = Math.max(1,Math.round((Date.now()-voiceStartedAt)/1000));
-  voiceStartedAt = 0;
-  voiceProcessor?.disconnect();
-  voiceSource?.disconnect();
-  voiceMute?.disconnect();
-  voiceProcessor = voiceSource = voiceMute = null;
-  voiceStream?.getTracks().forEach(track => track.stop());
-  voiceStream = null;
-  const context = voiceAudioContext;
-  voiceAudioContext = null;
-  if (context && context.state !== 'closed') void context.close().catch(() => {});
-  voiceRecorder = null;
-  const recordButton = main.querySelector('[data-action="record-audio"]');
-  if (recordButton) {
-    recordButton.classList.remove('is-recording');
-    recordButton.textContent = '🎙';
-    recordButton.setAttribute('aria-label','Ghi âm tin nhắn');
-    recordButton.disabled = false;
-  }
-  const samples = voicePcm;
-  const sampleCount = voicePcmSamples;
-  const sourceRate = voiceSampleRate;
-  voicePcm = [];
-  voicePcmSamples = 0;
-  voiceSampleRate = 0;
-  if (discard) return;
-  if (voiceTooLarge) { voiceTooLarge = false; inform('Tin nhắn ghi âm tối đa 20 MB.'); return; }
-  if (!sampleCount || !sourceRate) { inform('Không thu được âm thanh. Hãy kiểm tra quyền mic rồi thử lại.'); return; }
-  const blob = encodeVoiceWav(samples,sampleCount,sourceRate);
-  setChatAttachment({kind:'audio',blob,name:'tin-nhan-thoai.wav',duration});
+  const recording = voiceRecorder;
+  if (!recording) return;
+  if (discard) recording.cancelled = true;
+  if (recording.state === 'starting') { voiceReleaseRequested = true; return; }
+  if (recording.state !== 'recording') return;
+  recording.state = 'stopping';
+  clearInterval(recording.timer);
+  cancelAnimationFrame(recording.frame);
+  try { recording.media.stop(); } catch { finishVoiceRecording(recording); }
 }
-function encodeVoiceWav(chunks,sampleCount,sourceRate) {
-  const targetRate = 24000;
-  const ratio = sourceRate/targetRate;
-  const outputSamples = Math.floor(sampleCount/ratio);
-  const buffer = new ArrayBuffer(44+outputSamples*2);
-  const view = new DataView(buffer);
-  const text = (offset,value) => { for (let i=0;i<value.length;i++) view.setUint8(offset+i,value.charCodeAt(i)); };
-  text(0,'RIFF'); view.setUint32(4,36+outputSamples*2,true); text(8,'WAVE');
-  text(12,'fmt '); view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true);
-  view.setUint32(24,targetRate,true); view.setUint32(28,targetRate*2,true); view.setUint16(32,2,true); view.setUint16(34,16,true);
-  text(36,'data'); view.setUint32(40,outputSamples*2,true);
-  const starts = [];
-  let offset = 0;
-  for (const chunk of chunks) { starts.push(offset); offset += chunk.length; }
-  let chunkIndex = 0;
-  const sampleAt = index => {
-    while (chunkIndex+1<chunks.length && index>=starts[chunkIndex+1]) chunkIndex++;
-    return chunks[chunkIndex]?.[index-starts[chunkIndex]] || 0;
-  };
-  for (let i=0;i<outputSamples;i++) {
-    const start = Math.floor(i*ratio), end = Math.min(sampleCount,Math.max(start+1,Math.floor((i+1)*ratio)));
-    let sum = 0;
-    for (let source=start;source<end;source++) sum += sampleAt(source);
-    const value = Math.max(-1,Math.min(1,sum/(end-start)));
-    view.setInt16(44+i*2,value<0?value*32768:value*32767,true);
-  }
-  return new Blob([buffer],{type:'audio/wav'});
+function finishVoiceRecording(recording) {
+  if (recording.finished) return;
+  recording.finished = true;
+  clearInterval(recording.timer);
+  cancelAnimationFrame(recording.frame);
+  recording.source?.disconnect();
+  recording.analyser?.disconnect();
+  recording.mute?.disconnect();
+  recording.stream?.getTracks().forEach(track => track.stop());
+  if (recording.context && recording.context.state!=='closed') void recording.context.close().catch(()=>{});
+  if (voiceRecorder === recording) voiceRecorder = null;
+  const duration = Math.max(1,Math.round((Date.now()-recording.startedAt)/1000));
+  const button = recording.button;
+  resetVoiceButton(button);
+  if (recording.cancelled) return;
+  if (recording.tooLarge || recording.bytes>audioRecordLimit) { inform('Tin nhắn ghi âm tối đa 20 MB.'); return; }
+  const type = recording.media.mimeType || recording.chunks.find(chunk => chunk.type)?.type || 'audio/webm';
+  const blob = new Blob(recording.chunks,{type});
+  if (!blob.size) { inform('Không thu được âm thanh. Hãy kiểm tra quyền mic rồi thử lại.'); return; }
+  void sendVoiceMessage(blob,duration,button,type.includes('mp4')?'tin-nhan-thoai.m4a':'tin-nhan-thoai.webm');
+}
+async function sendVoiceMessage(blob,duration,button,filename) {
+  const recipient = peer;
+  if (!recipient || !token) return;
+  if (button?.isConnected) { button.disabled = true; button.classList.add('is-uploading'); button.textContent = '…'; }
+  const payload = new FormData();
+  payload.set('to',recipient);
+  payload.set('body','');
+  payload.set('duration',String(duration));
+  payload.append('media',blob,filename);
+  try {
+    const response = await fetch('/api/message',{method:'POST',headers:{Authorization:'Bearer '+token},body:payload});
+    const result = await response.json();
+    if (!response.ok) throw Object.assign(new Error(result.error),{status:response.status});
+    void refresh();
+  } catch (error) {
+    if (peer===recipient) setChatAttachment({kind:'audio',blob,name:filename,duration});
+    inform('Chưa gửi được tin nhắn thoại: '+error.message);
+  } finally { resetVoiceButton(button); }
 }
 async function sendChatMessage(form) {
   const text = form.elements.namedItem('body').value.trim();
@@ -573,7 +592,7 @@ function render() {
   } else if (page === 'chat') {
     const selected = person(peer);
     main.innerHTML = '<div class="messenger"><section class="inbox-panel"><h1>Tin nhắn</h1><div class="people" aria-label="Chọn người để nhắn"></div></section>'+
-      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><div class="conversation-actions"><button class="call-button" data-action="dial">Gọi thoại</button><button class="conversation-menu-trigger" data-action="conversation-menu" aria-label="Tùy chọn hội thoại">•••</button></div></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div id="chat-attachment-preview" class="chat-attachment-preview" hidden></div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><button type="button" class="chat-tool" data-action="choose-chat-image" aria-label="Gửi ảnh" title="Gửi ảnh">▧</button><input id="chat-media-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden><button type="button" class="chat-tool record-button" data-action="record-audio" aria-label="Ghi âm tin nhắn" title="Ghi âm">🎙</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000"><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
+      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><div class="conversation-actions"><button class="call-button" data-action="dial">Gọi thoại</button><button class="conversation-menu-trigger" data-action="conversation-menu" aria-label="Tùy chọn hội thoại">•••</button></div></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div id="chat-attachment-preview" class="chat-attachment-preview" hidden></div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><button type="button" class="chat-tool" data-action="choose-chat-image" aria-label="Gửi ảnh" title="Gửi ảnh">▧</button><input id="chat-media-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden><button type="button" class="chat-tool record-button" data-action="record-audio" aria-label="Nhấn giữ để ghi âm và thả để gửi" title="Nhấn giữ để ghi âm, thả để gửi">🎙</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000"><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
   } else if (page === 'nearby') {
     main.innerHTML = '<h1>Quanh đây</h1><section class="card" id="nearby"></section>';
     void loadNearby();
@@ -1447,7 +1466,6 @@ document.addEventListener('click',async event => {
         }
         break;
       case 'choose-chat-image': main.querySelector('#chat-media-input')?.click(); break;
-      case 'record-audio': await toggleVoiceRecording(button); break;
       case 'clear-chat-attachment': clearChatAttachment(); break;
       case 'my-profile': if (page !== 'profile' || profilePeer) showProfile(); break;
       case 'view-profile': showProfile(button.dataset.id); break;
@@ -1654,6 +1672,30 @@ main.addEventListener('input',event => {
 });
 document.addEventListener('pointerdown',prepareSound);
 document.addEventListener('keydown',prepareSound);
+main.addEventListener('pointerdown',event => {
+  const button = event.target.closest('[data-action="record-audio"]');
+  if (!button || button.disabled || voicePointerId !== null) return;
+  event.preventDefault();
+  voicePointerId = event.pointerId;
+  voiceReleaseRequested = false;
+  try { button.setPointerCapture(event.pointerId); } catch { }
+  void startVoiceRecording(button).catch(error => inform(error.message));
+});
+main.addEventListener('pointerup',event => {
+  if (voicePointerId !== event.pointerId) return;
+  event.preventDefault();
+  voicePointerId = null;
+  if (voiceRecorder?.state === 'starting') voiceReleaseRequested = true;
+  else stopVoiceRecording(false);
+});
+main.addEventListener('pointercancel',event => {
+  if (voicePointerId !== event.pointerId) return;
+  voicePointerId = null;
+  stopVoiceRecording(true);
+});
+main.addEventListener('contextmenu',event => {
+  if (event.target.closest('[data-action="record-audio"]')) event.preventDefault();
+});
 if (token) void refresh();
 else render();
 document.addEventListener('visibilitychange',() => { if (visible()) void refresh(); });
