@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
     private boolean askingForMicrophone;
     private ValueCallback<Uri[]> photoSelection;
     private WebMessagePort notificationPort;
-    private boolean resumed;
+    private volatile boolean resumed;
     private boolean callAudioActive;
     private boolean callSpeakerEnabled;
     private PowerManager.WakeLock proximityWakeLock;
@@ -223,7 +223,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void setNotificationSession(String token, long cursor, long messageCursor,
                 boolean visible, boolean callSound, boolean messageSound, boolean messageNotifications, boolean messagePreview) {
             CallForegroundService.updateSession(MainActivity.this,endpoint.toString(),token,cursor,messageCursor,
-                visible,callSound,messageSound,messageNotifications,messagePreview);
+                visible && resumed,callSound,messageSound,messageNotifications,messagePreview);
         }
         @JavascriptInterface public long getSignalCursor() { return CallForegroundService.getSignalCursor(MainActivity.this); }
         @JavascriptInterface public String consumePendingCall() { return CallForegroundService.consumePendingCall(MainActivity.this); }
