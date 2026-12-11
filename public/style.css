@@ -21,6 +21,8 @@ body { margin: 0 }
   flex-direction: column;
   box-shadow: 0 0 50px #33204b12;
 }
+body.conversation-open { height: 100dvh; overflow: hidden }
+.shell.conversation-open { height: 100dvh; min-height: 0; overflow: hidden }
 .app-header {
   min-height: 66px;
   padding: 10px clamp(18px, 4vw, 36px);
@@ -261,11 +263,11 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
   main { padding: 18px }
   .messenger { display: block }
   .conversation-placeholder, main.in-conversation .inbox-panel { display: none }
-  main.in-conversation { display: flex; padding: 0; min-height: 0; overflow: hidden; }
-  main.in-conversation .messenger { display: flex; flex: 1; min-width: 0; min-height: 0; }
+  main.in-conversation { display: flex; flex: 1 1 0%; flex-direction: column; padding: 0; min-height: 0; overflow: hidden; }
+  main.in-conversation .messenger { display: flex; flex: 1 1 0%; min-width: 0; min-height: 0; }
   .conversation { flex: 1; min-height: 0; border: 0; border-radius: 0; }
   .back-button { display: inline-block }
-  .chatlog { min-height: 0; max-height: none; }
+  .chatlog { flex: 1 1 0%; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
   .chat-composer-dock { position: sticky; z-index: 4; bottom: 0; flex: none; background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
   .chat-form { background: var(--surface); }
 }

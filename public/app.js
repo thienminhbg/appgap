@@ -37,6 +37,7 @@ function postFromUrl() {
 let openPost = postFromUrl();
 let page = openPost ? 'post' : new URLSearchParams(location.search).has('inbox') ? 'chat' : 'feed';
 let peer = '', cursor = Number(window.GapCallAudio?.getSignalCursor?.() || 0), state, call, pending, poll, noticeTimer;
+let chatStickToBottom = true;
 let markedRead = 0, replyTo, postReturn, attachmentUrl;
 let profilePeer = '', latestIncoming, messageNoticeTimer, deliveryRequest;
 let photoKind = '', photoSource, photoPreviewUrl = '', photoLoad = 0;
@@ -210,8 +211,23 @@ async function api(path,body) {
     headers:{Authorization:'Bearer '+(token || ''),'Content-Type':'application/json'},
     body:body ? JSON.stringify(body) : undefined
   });
-  const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error),{status:response.status});
+  return readApiResponse(response);
+}
+async function readApiResponse(response) {
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('json')) {
+    const status = response.status;
+    const message = status===413
+      ? 'Máy chủ hoặc proxy từ chối tệp tải lên. Hãy đặt giới hạn nhận tệp ít nhất 21 MB để hỗ trợ tệp 20 MB.'
+      : status>=500
+        ? 'Máy chủ đang lỗi khi xử lý yêu cầu (HTTP '+status+').'
+        : 'Máy chủ trả phản hồi không hợp lệ (HTTP '+status+').';
+    throw Object.assign(new Error(message),{status});
+  }
+  let result;
+  try { result = await response.json(); }
+  catch { throw Object.assign(new Error('Phản hồi máy chủ bị lỗi, hãy thử lại.'),{status:response.status}); }
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Yêu cầu thất bại (HTTP '+response.status+').'),{status:response.status});
   return result;
 }
 function clearChatAttachment() {
@@ -304,6 +320,13 @@ function observeChatMedia() {
   if (!log) return;
   chatMediaObserver?.disconnect();
   const media = [...log.querySelectorAll('.chat-image[data-media-version], .chat-audio-player')];
+  for (const image of log.querySelectorAll('.chat-image')) {
+    if (image.dataset.scrollBound) continue;
+    image.dataset.scrollBound = 'true';
+    image.addEventListener('load',() => {
+      if (chatStickToBottom && image.isConnected) log.scrollTop = log.scrollHeight;
+    });
+  }
   for (const audio of log.querySelectorAll('.chat-audio-source')) {
     if (audio.dataset.playerBound) continue;
     audio.dataset.playerBound = 'true';
@@ -480,8 +503,7 @@ async function sendVoiceMessage(blob,duration,button,filename) {
   payload.append('media',blob,filename);
   try {
     const response = await fetch('/api/message',{method:'POST',headers:{Authorization:'Bearer '+token},body:payload});
-    const result = await response.json();
-    if (!response.ok) throw Object.assign(new Error(result.error),{status:response.status});
+    await readApiResponse(response);
     void refresh();
   } catch (error) {
     if (peer===recipient) setChatAttachment({kind:'audio',blob,name:filename,duration});
@@ -495,10 +517,10 @@ async function sendChatMessage(form) {
   payload.set('to',peer);
   payload.set('body',text);
   if (chatAttachment?.kind === 'audio') payload.set('duration',String(chatAttachment.duration || 0));
+  if (chatAttachment && chatAttachment.blob.size>20*1024*1024) throw new Error('Tệp gửi tin nhắn tối đa 20 MB.');
   if (chatAttachment) payload.append('media',chatAttachment.blob,chatAttachment.name || 'tin-nhan-thoai');
   const response = await fetch('/api/message',{method:'POST',headers:{Authorization:'Bearer '+(token || '')},body:payload});
-  const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error),{status:response.status});
+  await readApiResponse(response);
   form.reset();
   clearChatAttachment();
 }
@@ -612,10 +634,14 @@ function postCard(post,detail = false) {
 function patch(selector,html) {
   const node = main.querySelector(selector);
   if (!node || node.dataset.previous === html) return;
-  const nearBottom = node.scrollHeight-node.scrollTop-node.clientHeight < 50;
+  const nearBottom = selector==='.chatlog' ? chatStickToBottom || node.scrollHeight-node.scrollTop-node.clientHeight < 50 : node.scrollHeight-node.scrollTop-node.clientHeight < 50;
   node.innerHTML = html;
   node.dataset.previous = html;
-  if (nearBottom) node.scrollTop = node.scrollHeight;
+  if (nearBottom) {
+    if (selector==='.chatlog') chatStickToBottom = true;
+    node.scrollTop = node.scrollHeight;
+    requestAnimationFrame(() => { if (node.isConnected && (selector!=='.chatlog' || chatStickToBottom)) node.scrollTop = node.scrollHeight; });
+  }
 }
 function render() {
   reactionPicker = null;
@@ -636,7 +662,10 @@ function render() {
   soundsEnabled = preferences.messageSound;
   nav.hidden = false;
   main.dataset.screen = page;
-  main.classList.toggle('in-conversation',page === 'chat' && Boolean(person(peer)));
+  const inConversation = page === 'chat' && Boolean(person(peer));
+  main.classList.toggle('in-conversation',inConversation);
+  document.body.classList.toggle('conversation-open',inConversation);
+  document.querySelector('.shell').classList.toggle('conversation-open',inConversation);
   for (const button of nav.querySelectorAll('button')) {
     if (button.dataset.page === (page === 'post' ? postReturn?.page || 'feed' : page)) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
@@ -1496,6 +1525,7 @@ function openConversation(id) {
   clearChatMediaCache();
   discardChatDraft();
   peer = id;
+  chatStickToBottom = true;
   lastTyping = 0;
   state.typing = false;
   clearPostRoute();
@@ -1505,6 +1535,12 @@ function openConversation(id) {
   render();
   void refresh();
 }
+main.addEventListener('scroll',event => {
+  if (event.target.matches?.('.chatlog')) {
+    const log = event.target;
+    chatStickToBottom = log.scrollHeight-log.scrollTop-log.clientHeight < 60;
+  }
+},true);
 nav.addEventListener('click',event => {
   const next = event.target.closest('[data-page]')?.dataset.page;
   if (next === 'profile') {
