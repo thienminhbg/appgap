@@ -168,7 +168,14 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .bubble.mine { align-self: flex-end; background: var(--accent); color: white; border-radius: 16px 16px 4px 16px }
 .chat-form { padding: 10px 13px; border-top: 1px solid var(--line) }
 .profile-card { overflow: hidden; padding: 0 }
-.profile-cover { height: 126px }
+.profile-cover { height: 126px; position: relative }
+.profile-edit-trigger {
+  position: absolute; top: 12px; right: 12px; z-index: 1;
+  display: grid; place-items: center; width: 42px; height: 42px; min-height: 42px;
+  padding: 9px; border: 1px solid #ffffffa3; border-radius: 50%;
+  background: #241a3bd9; color: white; box-shadow: 0 3px 12px #241a3b40;
+}
+.profile-edit-trigger svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .profile-summary { padding: 0 17px 17px }
 .profile-summary .avatar { width: 68px; height: 68px; margin: -34px 0 10px; border: 4px solid white; box-shadow: 0 4px 12px #542ab026; font-size: 27px; position: relative }
 .profile-summary p { white-space: pre-wrap; margin: 0; color: var(--muted) }
@@ -266,8 +273,42 @@ main[data-screen=feed] { padding-top: 14px }
 .reaction-action { display: flex; justify-content: center; min-width: 0 }
 .reaction-picker { position: absolute; left: 0; bottom: calc(100% + 2px); z-index: 1; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 24px; background: white; box-shadow: 0 6px 18px #33204b26 }
 .reaction-picker button { min-height: 36px; padding: 4px 6px; background: transparent; font-size: 20px }
-#reactors-dialog, #followers-dialog { width: min(420px, calc(100% - 28px)); max-height: 80dvh; border: 1px solid var(--line); border-radius: 22px; padding: 16px; color: inherit }
-#reactors-dialog::backdrop, #followers-dialog::backdrop { background: #241a3b66 }
+#profile-editor-dialog, #photo-editor-dialog, #reactors-dialog, #followers-dialog { width: min(520px, calc(100% - 28px)); max-height: 90dvh; overflow: auto; border: 1px solid var(--line); border-radius: 22px; padding: 18px; color: inherit; background: var(--surface) }
+#profile-editor-dialog::backdrop, #photo-editor-dialog::backdrop, #reactors-dialog::backdrop, #followers-dialog::backdrop { background: #241a3b66 }
+#profile-editor-dialog .row.spread h2 { margin: 0 }
+#profile-editor-dialog .row.spread form { margin: 0 }
+#profile-editor-form { margin-top: 14px }
+.profile-photo-list { display: grid; gap: 4px; margin: 16px 0 }
+.profile-photo-list h3 { margin: 0 0 5px; font-size: 1rem }
+.profile-photo-choice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 74px; padding: 8px; background: var(--canvas); color: inherit; text-align: left }
+.profile-photo-thumb { display: grid; flex: none; place-items: center; width: 58px; height: 58px; overflow: hidden; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 750 }
+.profile-photo-thumb .avatar { width: 58px; height: 58px; border: 0; box-shadow: none; font-size: 22px }
+.profile-photo-thumb.cover { width: 84px; height: 48px; border-radius: 9px; background: linear-gradient(120deg,#e3d4ff,#f5cce7) }
+.profile-photo-thumb.cover img { width: 100%; height: 100%; object-fit: cover }
+.profile-photo-thumb.cover > span { padding: 3px; font-size: .62rem; line-height: 1.2; text-align: center }
+.profile-photo-copy { display: grid; flex: 1; gap: 2px; min-width: 0 }
+.profile-photo-copy small { color: var(--muted); font-size: .75rem; font-weight: 450 }
+.profile-photo-chevron { color: var(--muted); font-size: 24px }
+.profile-photo-control input[type=file] { display: block; width: 100%; margin-top: 5px; padding: 8px; background: var(--canvas) }
+.profile-editor-actions { display: flex; justify-content: flex-end; margin-top: 16px }
+#photo-editor-dialog .row.spread h2 { margin: 0 }
+#photo-editor-dialog .row.spread form { margin: 0 }
+#photo-editor-form { margin-top: 14px }
+.photo-crop-viewport { position: relative; width: 100%; aspect-ratio: 3 / 1; overflow: hidden; margin: 0 auto 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(120deg,#e3d4ff,#f5cce7) }
+.photo-crop-viewport[data-kind="avatar"] { width: min(100%, 360px); aspect-ratio: 1; border-radius: 50% }
+.photo-crop-viewport img { position: absolute; display: block; max-width: none; max-height: none; object-fit: fill }
+.photo-crop-viewport p { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 16px; color: var(--muted); text-align: center }
+.photo-upload-control { display: block; margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 650 }
+.photo-upload-control input[type=file] { color: inherit; font-weight: 450 }
+.photo-position-control { display: grid; justify-items: center; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 14px }
+.photo-position-control legend { padding: 0 6px; font-weight: 650 }
+.photo-position-grid { display: grid; grid-template-columns: repeat(3, 42px); gap: 4px }
+.photo-position-grid button { min-height: 38px; padding: 4px; font-size: 20px }
+.photo-position-grid button[aria-pressed="true"] { background: var(--accent); color: white }
+.photo-zoom-control { margin-top: 14px }
+.photo-zoom-row { display: flex; align-items: center; gap: 12px; margin-top: 4px }
+.photo-zoom-row input { flex: 1; accent-color: var(--accent) }
+.photo-zoom-row output { min-width: 44px; color: var(--muted); text-align: right }
 #reaction-filter { display: block; margin-top: 4px; padding: 7px; font: inherit }
 #reaction-people, #follower-people { margin: 0 0 10px; padding: 0; list-style: none }
 #reaction-people li, #follower-people li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line) }

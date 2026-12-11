@@ -7,6 +7,17 @@ const callPanel = document.querySelector('#call');
 const remote = document.querySelector('#remote');
 const reactorsDialog = document.querySelector('#reactors-dialog');
 const followersDialog = document.querySelector('#followers-dialog');
+const profileEditorDialog = document.querySelector('#profile-editor-dialog');
+const profileEditorForm = document.querySelector('#profile-editor-form');
+const photoEditorDialog = document.querySelector('#photo-editor-dialog');
+const photoEditorForm = document.querySelector('#photo-editor-form');
+const photoEditorTitle = document.querySelector('#photo-editor-title');
+const photoEditorUpload = document.querySelector('#photo-editor-upload');
+const photoCropImage = document.querySelector('#photo-crop-image');
+const photoCropViewport = document.querySelector('#photo-crop-viewport');
+const photoCropEmpty = document.querySelector('#photo-crop-empty');
+const photoCropZoom = document.querySelector('#photo-crop-zoom');
+const photoCropZoomValue = document.querySelector('#photo-crop-zoom-value');
 const reactorFilter = document.querySelector('#reaction-filter');
 let token = localStorage.getItem('gap-token');
 function postFromUrl() {
@@ -18,6 +29,8 @@ let page = openPost ? 'post' : new URLSearchParams(location.search).has('inbox')
 let peer = '', cursor = 0, state, call, pending, poll, noticeTimer;
 let markedRead = 0, replyTo, postReturn, attachmentUrl;
 let profilePeer = '', latestIncoming, messageNoticeTimer, deliveryRequest;
+let photoKind = '', photoSource, photoPreviewUrl = '', photoLoad = 0;
+let photoAlignment = {x:.5,y:.5,zoom:1};
 let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
@@ -122,9 +135,6 @@ function acknowledgeDelivery(inbox) {
   if (!messages.length) return;
   deliveryRequest = api('delivered',{messages}).catch(() => {}).finally(() => { deliveryRequest = null; });
 }
-function photoEditor(kind,label) {
-  return '<label>'+label+'<input type="file" name="'+kind+'" accept="image/jpeg,image/png,image/webp"></label>';
-}
 function profileSummary(profile,stats) {
   const count = key => stats ? formatCount(stats[key]) : '—';
   const metrics = '<div class="profile-stats">'+
@@ -136,9 +146,18 @@ function profileSummary(profile,stats) {
     escape(profile.id)+'" data-following="'+Boolean(stats?.following)+'" aria-pressed="'+Boolean(stats?.following)+'"'+
     (stats?'':' disabled')+'>'+(stats?.following?'Đang theo dõi':'Theo dõi')+'</button>'+
     '<button data-action="peer" data-id="'+escape(profile.id)+'">Nhắn tin</button></div>';
+  const edit = own ? '<button class="profile-edit-trigger" data-action="edit-profile" aria-label="Chỉnh sửa hồ sơ" title="Chỉnh sửa hồ sơ">'+
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16.5V20h3.5L19 8.5 15.5 5 4 16.5z"></path><path d="m13.5 7 3.5 3.5"></path><path d="m17.5 6 1-1a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2l-1 1"></path></svg></button>' : '';
   return '<div class="profile-cover">'+(profile.cover?'<img alt="Ảnh bìa" src="'+photoUrl(profile,'cover')+'">':'')+
-    '</div><div class="profile-summary">'+avatar(profile.name,profile)+'<h2>'+escape(profile.name)+'</h2>'+
+    edit+'</div><div class="profile-summary">'+avatar(profile.name,profile)+'<h2>'+escape(profile.name)+'</h2>'+
     (profile.bio?'<p>'+escape(profile.bio)+'</p>':'')+metrics+actions+'</div>';
+}
+function updateProfilePhotoChoices() {
+  const avatarThumb = document.querySelector('#profile-avatar-thumb');
+  const coverThumb = document.querySelector('#profile-cover-thumb');
+  if (!avatarThumb || !coverThumb) return;
+  avatarThumb.innerHTML = avatar(state.me.name,state.me);
+  coverThumb.innerHTML = state.me.cover ? '<img alt="" src="'+photoUrl(state.me,'cover')+'">' : '<span>Ảnh bìa mặc định</span>';
 }
 function emojiButtons() {
   return reactions.map(emoji => '<button type="button" data-action="emoji" aria-label="Chèn '+emoji+'">'+emoji+'</button>').join('');
@@ -219,7 +238,7 @@ function render() {
     const profile = currentProfile();
     const own = profile.id === state.me.id;
     main.innerHTML = '<h1>'+(own?'Cá nhân':'Hồ sơ')+'</h1><section class="card profile-card"></section>'+
-      (own ? '<form class="card" data-form="profile"><h2>Chỉnh sửa hồ sơ</h2><label>Tên hiển thị<input name="name" maxlength="40" required value="'+escape(profile.name)+'"></label><label>Giới thiệu<textarea name="bio" maxlength="240">'+escape(profile.bio)+'</textarea></label><button class="primary">Lưu hồ sơ</button></form><section class="card"><h2>Ảnh hồ sơ</h2>'+photoEditor('avatar','Tải ảnh đại diện')+photoEditor('cover','Tải ảnh bìa')+'</section><section class="card"><label class="sound-control"><input id="sound-enabled" type="checkbox" '+(soundsEnabled?'checked':'')+'> Âm báo tin nhắn và tiếng gõ</label></section>' :
+      (own ? '<section class="card"><label class="sound-control"><input id="sound-enabled" type="checkbox" '+(soundsEnabled?'checked':'')+'> Âm báo tin nhắn và tiếng gõ</label></section>' :
         '')+
       '<section class="profile-wall" aria-label="Bài viết đã đăng"><h2>Bài viết đã đăng</h2><div id="wall"></div></section>';
   }
@@ -645,39 +664,116 @@ async function setNearby(enabled) {
     await loadNearby();
   }
 }
-async function uploadPhoto(input) {
+function releasePhotoSource() {
+  if (photoSource?.close) photoSource.close();
+  photoSource = null;
+  if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+  photoPreviewUrl = '';
+  photoCropImage.removeAttribute('src');
+  photoCropImage.hidden = true;
+  photoCropEmpty.hidden = false;
+}
+function photoCropGeometry() {
+  if (!photoSource || !photoKind) return null;
+  const ratio = photoKind === 'avatar' ? 1 : 3;
+  const width = Math.min(photoSource.width,photoSource.height*ratio);
+  const height = width/ratio;
+  const zoom = Math.max(1,Math.min(3,photoAlignment.zoom));
+  const cropWidth = width/zoom, cropHeight = height/zoom;
+  return {
+    cropWidth,cropHeight,
+    x:(photoSource.width-cropWidth)*photoAlignment.x,
+    y:(photoSource.height-cropHeight)*photoAlignment.y
+  };
+}
+function renderPhotoCropPreview() {
+  if (!photoSource || !photoCropImage.naturalWidth) return;
+  const geometry = photoCropGeometry();
+  const width = photoCropViewport.getBoundingClientRect().width;
+  if (!geometry || !width) return;
+  const scale = width/geometry.cropWidth;
+  photoCropImage.style.width = (photoSource.width*scale)+'px';
+  photoCropImage.style.height = (photoSource.height*scale)+'px';
+  photoCropImage.style.left = (-geometry.x*scale)+'px';
+  photoCropImage.style.top = (-geometry.y*scale)+'px';
+}
+function setPhotoSource(bitmap,blob) {
+  releasePhotoSource();
+  photoSource = bitmap;
+  photoPreviewUrl = URL.createObjectURL(blob);
+  photoCropImage.alt = photoKind === 'avatar' ? 'Xem trước ảnh đại diện đã cắt' : 'Xem trước ảnh bìa đã cắt';
+  photoCropImage.src = photoPreviewUrl;
+  photoCropImage.hidden = false;
+  photoCropEmpty.hidden = true;
+  photoEditorForm.querySelector('button.primary').disabled = false;
+  requestAnimationFrame(renderPhotoCropPreview);
+}
+async function openPhotoEditor(kind) {
+  if (kind !== 'avatar' && kind !== 'cover') return;
+  photoKind = kind;
+  photoEditorTitle.textContent = kind === 'avatar' ? 'Chỉnh ảnh đại diện' : 'Chỉnh ảnh bìa';
+  photoAlignment = {x:.5,y:.5,zoom:1};
+  photoCropViewport.dataset.kind = kind;
+  photoCropZoom.value = '100';
+  photoCropZoomValue.value = '100%';
+  photoCropZoomValue.textContent = '100%';
+  for (const button of photoEditorForm.querySelectorAll('[data-action="photo-align"]')) {
+    button.setAttribute('aria-pressed',String(button.dataset.position === '0.5,0.5'));
+  }
+  photoEditorUpload.value = '';
+  photoEditorForm.querySelector('button.primary').disabled = true;
+  photoCropEmpty.textContent = 'Chọn ảnh để bắt đầu chỉnh.';
+  releasePhotoSource();
+  const request = ++photoLoad;
+  photoEditorDialog.showModal();
+  const profile = state.me;
+  if (!profile[kind]) return;
+  photoCropEmpty.textContent = 'Đang tải ảnh…';
+  try {
+    const response = await fetch(photoUrl(profile,kind));
+    if (!response.ok) throw new Error('Không tải được ảnh hiện tại.');
+    const blob = await response.blob();
+    const bitmap = await createImageBitmap(blob);
+    if (request !== photoLoad || !photoEditorDialog.open) {
+      bitmap.close();
+      return;
+    }
+    setPhotoSource(bitmap,blob);
+  } catch (error) {
+    if (request === photoLoad) {
+      photoCropEmpty.textContent = 'Không tải được ảnh hiện tại. Bạn có thể chọn ảnh khác.';
+      inform(error.message);
+    }
+  }
+}
+async function loadPhotoFile(input) {
   const file = input.files[0];
   if (!file) return;
-  const kind = input.name;
   if (file.size > 24*1024*1024) throw new Error('Hãy chọn ảnh nhỏ hơn 24 MB.');
-  let image;
-  try { image = await createImageBitmap(file); }
+  const request = ++photoLoad;
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); }
   catch { throw new Error('Không mở được ảnh. Hãy chọn ảnh JPG, PNG hoặc WebP.'); }
-  const canvas = document.createElement('canvas');
-  try {
-    const edge = kind === 'avatar' ? 512 : 1400;
-    const scale = Math.min(1,edge/Math.max(image.width,image.height));
-    canvas.width = Math.max(1,Math.round(image.width*scale));
-    canvas.height = Math.max(1,Math.round(image.height*scale));
-    const drawing = canvas.getContext('2d',{alpha:false});
-    drawing.fillStyle = '#fff';
-    drawing.fillRect(0,0,canvas.width,canvas.height);
-    drawing.drawImage(image,0,0,canvas.width,canvas.height);
-  } finally { image.close(); }
-  const body = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',0.82));
-  if (!body) throw new Error('Không xử lý được ảnh đã chọn.');
-  const response = await fetch('/api/profile-photo?kind='+kind,{
-    method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'image/jpeg'},body
-  });
-  if (response.status === 413) throw new Error('Ảnh quá lớn. Hãy chọn ảnh nhỏ hơn.');
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  state.me = result.me;
-  state.people = state.people.map(user => user.id===result.me.id ? {...user,...result.me} : user);
-  update();
-  inform(kind === 'avatar' ? 'Đã cập nhật ảnh đại diện.' : 'Đã cập nhật ảnh bìa.');
+  if (request !== photoLoad || !photoEditorDialog.open) {
+    bitmap.close();
+    return;
+  }
+  setPhotoSource(bitmap,file);
 }
-main.addEventListener('change',async event => {
+photoCropImage.addEventListener('load',renderPhotoCropPreview);
+photoEditorDialog.addEventListener('close',() => {
+  photoLoad++;
+  releasePhotoSource();
+  photoKind = '';
+});
+photoCropZoom.addEventListener('input',() => {
+  photoAlignment.zoom = Number(photoCropZoom.value)/100;
+  photoCropZoomValue.value = photoCropZoom.value+'%';
+  photoCropZoomValue.textContent = photoCropZoom.value+'%';
+  renderPhotoCropPreview();
+});
+window.addEventListener('resize',renderPhotoCropPreview);
+document.addEventListener('change',async event => {
   const input = event.target;
   if (input.id === 'sound-enabled') {
     soundsEnabled = input.checked;
@@ -685,6 +781,13 @@ main.addEventListener('change',async event => {
     return prepareSound();
   }
   if (!input.matches('input[type=file]')) return;
+  if (input.id === 'photo-editor-upload') {
+    input.disabled = true;
+    try { await loadPhotoFile(input); }
+    catch (error) { inform(error.message); }
+    finally { input.disabled = false; input.value = ''; }
+    return;
+  }
   if (input.name === 'media') {
     if (input.files[0]?.size > 20*1024*1024) {
       input.value = '';
@@ -693,10 +796,6 @@ main.addEventListener('change',async event => {
     updateAttachment(input.files[0]);
     return;
   }
-  input.disabled = true;
-  try { await uploadPhoto(input); }
-  catch (error) { inform(error.message); }
-  finally { input.disabled = false; input.value = ''; }
 });
 function showProfile(id = '') {
   if (id && !person(id)) return;
@@ -782,6 +881,25 @@ document.addEventListener('click',async event => {
       case 'follow': await changeFollow(button); break;
       case 'followers': await openFollowers(button.dataset.id); break;
       case 'more-followers': if (followersPage?.next) await fetchFollowers(followersPage); break;
+      case 'edit-profile':
+        if (page === 'profile' && currentProfile().id === state.me.id && !profileEditorDialog.open) {
+          profileEditorForm.elements.namedItem('name').value = state.me.name;
+          profileEditorForm.elements.namedItem('bio').value = state.me.bio;
+          updateProfilePhotoChoices();
+          profileEditorDialog.showModal();
+        }
+        break;
+      case 'edit-profile-photo': await openPhotoEditor(button.dataset.kind); break;
+      case 'photo-align': {
+        const [x,y] = button.dataset.position.split(',').map(Number);
+        photoAlignment.x = x;
+        photoAlignment.y = y;
+        for (const option of photoEditorForm.querySelectorAll('[data-action="photo-align"]')) {
+          option.setAttribute('aria-pressed',String(option === button));
+        }
+        renderPhotoCropPreview();
+        break;
+      }
       case 'profile-posts': main.querySelector('.profile-wall')?.scrollIntoView({block:'start'}); break;
       case 'back-inbox': closeConversation(); break;
       case 'open-notice':
@@ -883,6 +1001,60 @@ main.addEventListener('submit',async event => {
     if (action === 'profile' && page === 'profile') { render(); inform('Đã lưu hồ sơ.'); }
   } catch (error) { inform(error.message); }
   finally { button.disabled = false; }
+});
+profileEditorForm.addEventListener('submit',async event => {
+  event.preventDefault();
+  const button = profileEditorForm.querySelector('button.primary');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api('profile',Object.fromEntries(new FormData(profileEditorForm)));
+    profileEditorDialog.close();
+    await refresh();
+    inform('Đã lưu hồ sơ.');
+  } catch (error) { inform(error.message); }
+  finally { button.disabled = false; }
+});
+photoEditorForm.addEventListener('submit',async event => {
+  event.preventDefault();
+  const button = photoEditorForm.querySelector('button.primary');
+  const geometry = photoCropGeometry();
+  if (!geometry || button.disabled) return;
+  button.disabled = true;
+  const edge = photoKind === 'avatar' ? 512 : 1400;
+  const width = edge;
+  const height = photoKind === 'avatar' ? edge : Math.round(edge/3);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  try {
+    const drawing = canvas.getContext('2d',{alpha:false});
+    drawing.fillStyle = '#fff';
+    drawing.fillRect(0,0,width,height);
+    drawing.drawImage(photoSource,geometry.x,geometry.y,geometry.cropWidth,geometry.cropHeight,0,0,width,height);
+    const kind = photoKind;
+    const maxBytes = kind === 'avatar' ? 512*1024 : 1024*1024;
+    let body;
+    for (const quality of [.82,.74,.66,.58]) {
+      body = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',quality));
+      if (body && body.size <= maxBytes) break;
+    }
+    if (!body || body.size > maxBytes) throw new Error('Ảnh vẫn quá lớn sau khi cắt. Hãy giảm thu phóng hoặc chọn ảnh khác.');
+    const response = await fetch('/api/profile-photo?kind='+kind,{
+      method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'image/jpeg'},body
+    });
+    if (response.status === 413) throw new Error('Ảnh quá lớn. Hãy chọn ảnh nhỏ hơn.');
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    state.me = result.me;
+    state.people = state.people.map(user => user.id===result.me.id ? {...user,...result.me} : user);
+    updateProfilePhotoChoices();
+    update();
+    photoEditorDialog.close();
+    inform(kind === 'avatar' ? 'Đã cập nhật ảnh đại diện.' : 'Đã cập nhật ảnh bìa.');
+  } catch (error) {
+    inform(error.message);
+  } finally { button.disabled = !photoSource; }
 });
 main.addEventListener('input',event => {
   if (!event.target.matches('.chat-form input') || !peer) return;
