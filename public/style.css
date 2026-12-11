@@ -30,6 +30,7 @@ body { margin: 0 }
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
+.settings-trigger { flex: none; min-width: 42px; padding: 5px 9px; background: var(--accent-soft); font-size: 19px; letter-spacing: 2px; line-height: 1; }
 .masthead { z-index: 1; background: var(--surface); border-bottom: 1px solid var(--line) }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--accent); text-decoration: none; }
 .brand-words { display: grid; gap: 3px; line-height: 1.1; }
@@ -291,8 +292,15 @@ main[data-screen=feed] { padding-top: 14px }
 .reaction-action { display: flex; justify-content: center; min-width: 0 }
 .reaction-picker { position: absolute; left: 0; bottom: calc(100% + 2px); z-index: 1; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 24px; background: white; box-shadow: 0 6px 18px #33204b26 }
 .reaction-picker button { min-height: 36px; padding: 4px 6px; background: transparent; font-size: 20px }
-#profile-editor-dialog, #photo-editor-dialog, #reactors-dialog, #followers-dialog { width: min(520px, calc(100% - 28px)); max-height: 90dvh; overflow: auto; border: 1px solid var(--line); border-radius: 22px; padding: 18px; color: inherit; background: var(--surface) }
-#profile-editor-dialog::backdrop, #photo-editor-dialog::backdrop, #reactors-dialog::backdrop, #followers-dialog::backdrop { background: #241a3b66 }
+#profile-editor-dialog, #photo-editor-dialog, #reactors-dialog, #followers-dialog, #settings-dialog { width: min(520px, calc(100% - 28px)); max-height: 90dvh; overflow: auto; border: 1px solid var(--line); border-radius: 22px; padding: 18px; color: inherit; background: var(--surface) }
+#profile-editor-dialog::backdrop, #photo-editor-dialog::backdrop, #reactors-dialog::backdrop, #followers-dialog::backdrop, #settings-dialog::backdrop { background: #241a3b66 }
+#settings-dialog .row.spread h2 { margin: 0 }
+#settings-dialog .row.spread form { margin: 0 }
+.settings-section { margin-top: 20px; }
+.settings-section h3 { margin: 0 0 8px; font-size: 1rem; }
+.settings-option { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0; padding: 12px 4px; border-bottom: 1px solid var(--line); }
+.settings-option input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.settings-note { margin: 16px 0 0; color: var(--muted); font-size: .85rem; }
 #profile-editor-dialog .row.spread h2 { margin: 0 }
 #profile-editor-dialog .row.spread form { margin: 0 }
 #profile-editor-form { margin-top: 14px }
@@ -351,3 +359,4 @@ main[data-screen=feed] { padding-top: 14px }
   width: 32px; min-height: 32px; padding: 0; border-radius: 50%;
   background: #241a3be6; color: white; font-size: 22px; line-height: 1;
 }
+

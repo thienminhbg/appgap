@@ -19,6 +19,8 @@ const photoCropEmpty = document.querySelector('#photo-crop-empty');
 const photoCropZoom = document.querySelector('#photo-crop-zoom');
 const photoCropZoomValue = document.querySelector('#photo-crop-zoom-value');
 const reactorFilter = document.querySelector('#reaction-filter');
+const settingsDialog = document.querySelector('#settings-dialog');
+const settingsTrigger = document.querySelector('#settings-trigger');
 let token = localStorage.getItem('gap-token');
 function postFromUrl() {
   const id = Number(new URLSearchParams(location.search).get('post'));
@@ -36,6 +38,7 @@ let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
 let soundsEnabled = localStorage.getItem('gap-sounds') !== 'off';
+let preferences = {messageSound:soundsEnabled,callSound:true,messageNotifications:true,blockMessages:false,blockCalls:false};
 const reactions = ['😀','😂','🥰','❤️','👍','🔥','🎉','😭','🙏','👋','😊','✨'];
 const postReactions = {
   like:['👍','Thích'],love:['❤️','Yêu thích'],laugh:['😂','Haha'],
@@ -103,10 +106,11 @@ function updateMessageNotice(inbox) {
   const newest = inbox.reduce((id,thread) => Math.max(id,thread.latestIncoming),0);
   if (latestIncoming === undefined) latestIncoming = newest;
   if (nativeIncoming === undefined) nativeIncoming = newest;
-  if (newest > nativeIncoming && notificationPort && inbox.some(thread => thread.latestIncoming > nativeIncoming && thread.unread)) {
-    notificationPort.postMessage('new-message');
+  if (preferences.messageNotifications && newest > nativeIncoming && notificationPort && inbox.some(thread => thread.latestIncoming > nativeIncoming && thread.unread)) {
+    notificationPort.postMessage(preferences.messageSound?'new-message':'new-message-silent');
   }
   nativeIncoming = newest;
+  if (!preferences.messageNotifications) { latestIncoming = newest; return; }
   if (!visible()) return;
   if (newest > latestIncoming) playSound([[660,0,.16,.09],[880,.1,.23,.07]]);
   let incoming;
@@ -207,11 +211,15 @@ function render() {
   }
   if (!state) {
     document.querySelector('#identity').hidden = true;
+    settingsTrigger.hidden = true;
     nav.hidden = true;
     main.dataset.screen = 'join';
     main.innerHTML = '<section class="hero welcome"><img src="/welcome.webp" alt="Nhóm bạn đang trò chuyện và cười"><div class="welcome-copy"><h1>Gặp bạn mới</h1><p>Tạo hồ sơ để nhắn tin, gọi thoại và chia sẻ bài viết.</p></div></section><form data-form="join" class="card"><label>Tên hiển thị<input name="name" maxlength="40" required autocomplete="nickname"></label><button class="primary">Tham gia</button></form>';
     return;
   }
+  settingsTrigger.hidden = false;
+  preferences = {...preferences,...state.settings};
+  soundsEnabled = preferences.messageSound;
   nav.hidden = false;
   main.dataset.screen = page;
   main.classList.toggle('in-conversation',page === 'chat' && Boolean(person(peer)));
@@ -239,8 +247,6 @@ function render() {
     const profile = currentProfile();
     const own = profile.id === state.me.id;
     main.innerHTML = '<h1>'+(own?'Cá nhân':'Hồ sơ')+'</h1><section class="card profile-card"></section>'+
-      (own ? '<section class="card"><label class="sound-control"><input id="sound-enabled" type="checkbox" '+(soundsEnabled?'checked':'')+'> Âm báo tin nhắn và tiếng gõ</label></section>' :
-        '')+
       '<section class="profile-wall" aria-label="Bài viết đã đăng"><h2>Bài viết đã đăng</h2><div id="wall"></div></section>';
   }
   update();
@@ -320,6 +326,9 @@ async function refresh() {
       next.typing = false;
     }
     state = next;
+    preferences = {...preferences,...next.settings};
+    soundsEnabled = preferences.messageSound;
+    for (const input of settingsDialog.querySelectorAll('[data-setting]')) input.checked = Boolean(preferences[input.dataset.setting]);
     if (first) render();
     else update();
     updateMessageNotice(next.inbox);
@@ -486,6 +495,8 @@ async function receive(row) {
   const active = call || pending;
   if (kind === 'offer') {
     if (active) return signal({peer:row.sender,id:callId},'end');
+    if (preferences.callSound) playSound([[520,0,.3,.1],[660,.38,.3,.1],[520,.76,.3,.1]]);
+    if (notificationPort && !visible()) notificationPort.postMessage(preferences.callSound?'incoming-call':'incoming-call-silent');
     const target = {id:callId,peer:row.sender,offer:data,candidates:earlyCandidates.get(key) || []};
     earlyCandidates.delete(key);
     pending = target;
@@ -767,7 +778,7 @@ async function openPhotoEditor(kind) {
 async function loadPhotoFile(input) {
   const file = input.files[0];
   if (!file) return;
-  if (file.size > 24*1024*1024) throw new Error('Hãy chọn ảnh nhỏ hơn 24 MB.');
+  if (file.size > 20*1024*1024) throw new Error('Ảnh tải lên được tối đa 20 MB.');
   const request = ++photoLoad;
   let bitmap;
   try { bitmap = await createImageBitmap(file); }
@@ -797,6 +808,26 @@ document.addEventListener('change',async event => {
     soundsEnabled = input.checked;
     localStorage.setItem('gap-sounds',soundsEnabled?'on':'off');
     return prepareSound();
+  }
+  if (input.matches('[data-setting]')) {
+    const field = input.dataset.setting;
+    const previous = preferences[field];
+    preferences[field] = input.checked;
+    soundsEnabled = preferences.messageSound;
+    if (field === 'messageSound') localStorage.setItem('gap-sounds',soundsEnabled?'on':'off');
+    try {
+      const result = await api('settings',preferences);
+      preferences = {...preferences,...result.settings};
+      state.settings = {...preferences};
+      prepareSound();
+    } catch (error) {
+      preferences[field] = previous;
+      input.checked = previous;
+      soundsEnabled = preferences.messageSound;
+      if (field === 'messageSound') localStorage.setItem('gap-sounds',soundsEnabled?'on':'off');
+      inform(error.message);
+    }
+    return;
   }
   if (!input.matches('input[type=file]')) return;
   if (input.id === 'photo-editor-upload') {
@@ -894,6 +925,12 @@ document.addEventListener('click',async event => {
   if (!button) return;
   try {
     switch (button.dataset.action) {
+      case 'open-settings':
+        if (state && !settingsDialog.open) {
+          for (const input of settingsDialog.querySelectorAll('[data-setting]')) input.checked = Boolean(preferences[input.dataset.setting]);
+          settingsDialog.showModal();
+        }
+        break;
       case 'my-profile': if (page !== 'profile' || profilePeer) showProfile(); break;
       case 'view-profile': showProfile(button.dataset.id); break;
       case 'follow': await changeFollow(button); break;
@@ -1093,3 +1130,4 @@ if (token) void refresh();
 else render();
 document.addEventListener('visibilitychange',() => { if (visible()) void refresh(); });
 setInterval(refresh,1200);
+

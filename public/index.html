@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#faf8ff">
   <title>Gặp — Giao lưu và kết bạn</title>
-  <link rel="stylesheet" href="/style.css?v=8">
-  <script src="/app.js?v=8" defer></script>
+  <link rel="stylesheet" href="/style.css?v=9">
+  <script src="/app.js?v=9" defer></script>
 </head>
 <body>
   <div class="shell">
     <div class="masthead">
       <header class="app-header">
+        <button id="settings-trigger" class="settings-trigger" data-action="open-settings" aria-label="Mở cài đặt" title="Cài đặt" hidden>•••</button>
         <a href="/" class="brand" aria-label="Gặp – Giao lưu và kết bạn, trang chủ">
           <span class="brand-mark" aria-hidden="true"><i></i></span>
           <span class="brand-words"><strong>Gặp</strong><span>Giao lưu và kết bạn</span></span>
@@ -50,6 +51,19 @@
         </section>
         <div class="profile-editor-actions"><button class="primary" type="submit">Lưu hồ sơ</button></div>
       </form>
+    </dialog>
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <div class="row spread"><h2 id="settings-title">Cài đặt</h2><form method="dialog"><button aria-label="Đóng cài đặt">×</button></form></div>
+      <section class="settings-section"><h3>Âm thanh và thông báo</h3>
+        <label class="settings-option"><span>Âm báo tin nhắn</span><input type="checkbox" data-setting="messageSound"></label>
+        <label class="settings-option"><span>Âm báo cuộc gọi</span><input type="checkbox" data-setting="callSound"></label>
+        <label class="settings-option"><span>Thông báo tin nhắn</span><input type="checkbox" data-setting="messageNotifications"></label>
+      </section>
+      <section class="settings-section"><h3>Riêng tư</h3>
+        <label class="settings-option"><span>Chặn tin nhắn từ mọi người</span><input type="checkbox" data-setting="blockMessages"></label>
+        <label class="settings-option"><span>Chặn cuộc gọi từ mọi người</span><input type="checkbox" data-setting="blockCalls"></label>
+      </section>
+      <p class="settings-note">Các thay đổi được lưu tự động.</p>
     </dialog>
     <dialog id="photo-editor-dialog" aria-labelledby="photo-editor-title">
       <div class="row spread">
@@ -102,3 +116,4 @@
   </div>
 </body>
 </html>
+

@@ -222,15 +222,17 @@ public final class MainActivity extends Activity {
         notificationPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override
             public void onMessage(WebMessagePort port, WebMessage message) {
-                if (port == notificationPort && !resumed && "new-message".equals(message.getData())) {
-                    showMessageNotification();
+                String data = message.getData();
+                if (port == notificationPort && !resumed &&
+                    (data.startsWith("new-message") || data.startsWith("incoming-call"))) {
+                    showMessageNotification(data.startsWith("incoming-call"), !data.endsWith("-silent"));
                 }
             }
         });
         view.postWebMessage(new WebMessage("gap-notification-channel",new WebMessagePort[]{ports[1]}),endpoint);
     }
 
-    private void showMessageNotification() {
+    private void showMessageNotification(boolean incomingCall, boolean withSound) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
@@ -238,18 +240,21 @@ public final class MainActivity extends Activity {
         Uri sound = Uri.parse("android.resource://"+getPackageName()+"/"+R.raw.gap_message);
         Notification.Builder notification;
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(MESSAGE_CHANNEL,"Tin nhắn Gặp",NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setSound(sound,new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+            String channelId = MESSAGE_CHANNEL+(withSound?"-sound":"-silent")+(incomingCall?"-call":"");
+            NotificationChannel channel = new NotificationChannel(channelId,incomingCall?"Cuộc gọi Gặp":"Tin nhắn Gặp",NotificationManager.IMPORTANCE_DEFAULT);
+            if (withSound) channel.setSound(sound,new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+            else channel.setSound(null,null);
             manager.createNotificationChannel(channel);
-            notification = new Notification.Builder(this,MESSAGE_CHANNEL);
+            notification = new Notification.Builder(this,channelId);
         } else {
-            notification = new Notification.Builder(this).setSound(sound);
+            notification = new Notification.Builder(this);
+            if (withSound) notification.setSound(sound);
         }
         Intent inbox = new Intent(this,MainActivity.class).setAction(OPEN_INBOX)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this,0,inbox,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        manager.notify(1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
-            .setContentText("Bạn có tin nhắn mới").setContentIntent(open).setAutoCancel(true).build());
+        manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
+            .setContentText(incomingCall ? "Bạn có cuộc gọi đến" : "Bạn có tin nhắn mới").setContentIntent(open).setAutoCancel(true).build());
     }
 
     @Override
@@ -399,3 +404,4 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 }
+
