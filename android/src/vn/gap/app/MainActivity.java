@@ -12,10 +12,13 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.view.Gravity;
 import android.webkit.PermissionRequest;
 import android.webkit.GeolocationPermissions;
@@ -28,6 +31,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.JavascriptInterface;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -56,6 +60,7 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> photoSelection;
     private WebMessagePort notificationPort;
     private boolean resumed;
+    private PowerManager.WakeLock proximityWakeLock;
 
     @Override
     public void onCreate(Bundle saved) {
@@ -97,6 +102,7 @@ public final class MainActivity extends Activity {
         browser.getSettings().setAllowFileAccess(false);
         browser.getSettings().setAllowContentAccess(false);
         browser.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        browser.addJavascriptInterface(new CallAudioBridge(),"GapCallAudio");
         browser.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageCommitVisible(WebView view, String url) {
@@ -209,6 +215,47 @@ public final class MainActivity extends Activity {
         launchScreen.addView(text("Giao lưu và kết bạn", 15));
         content.addView(launchScreen,new FrameLayout.LayoutParams(-1,-1));
         browser.loadUrl(OPEN_INBOX.equals(getIntent().getAction()) ? inboxUrl() : endpoint.toString());
+    }
+
+    private final class CallAudioBridge {
+        @JavascriptInterface public void setCallAudio(boolean active, boolean speaker) {
+            runOnUiThread(() -> {
+                AudioManager audio = getSystemService(AudioManager.class);
+                if (audio == null) return;
+                if (active) {
+                    audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                    routeCallAudio(audio,speaker);
+                    PowerManager power = getSystemService(PowerManager.class);
+                    if (speaker) {
+                        if (proximityWakeLock != null && proximityWakeLock.isHeld()) proximityWakeLock.release();
+                    } else if (power != null && (proximityWakeLock == null || !proximityWakeLock.isHeld())) {
+                        proximityWakeLock = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,getPackageName()+":call");
+                        proximityWakeLock.setReferenceCounted(false);
+                        proximityWakeLock.acquire();
+                    }
+                } else {
+                    if (proximityWakeLock != null && proximityWakeLock.isHeld()) proximityWakeLock.release();
+                    proximityWakeLock = null;
+                    if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
+                    else audio.setSpeakerphoneOn(false);
+                    audio.setMode(AudioManager.MODE_NORMAL);
+                }
+            });
+        }
+    }
+
+    private void routeCallAudio(AudioManager audio, boolean speaker) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            int desired = speaker ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+            for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+                if (device.getType() == desired && audio.setCommunicationDevice(device)) return;
+            }
+            if (!speaker) {
+                for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+                    if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { audio.setCommunicationDevice(device); return; }
+                }
+            }
+        } else audio.setSpeakerphoneOn(speaker);
     }
 
     private String inboxUrl() {
@@ -416,6 +463,13 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (proximityWakeLock != null && proximityWakeLock.isHeld()) proximityWakeLock.release();
+        AudioManager audio = getSystemService(AudioManager.class);
+        if (audio != null) {
+            if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
+            else audio.setSpeakerphoneOn(false);
+            audio.setMode(AudioManager.MODE_NORMAL);
+        }
         removeBrowser();
         super.onDestroy();
     }

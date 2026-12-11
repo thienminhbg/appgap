@@ -554,6 +554,7 @@ function showCall() {
   const name = escape(person(active.peer)?.name || 'Bạn mới');
   if (call) {
     const muted = call.stream?.getAudioTracks()[0]?.enabled === false;
+    const speaker = Boolean(call.speakerOn);
     const elapsed = call.connectedAt ? Math.floor((Date.now()-call.connectedAt)/1000) : 0;
     const duration = String(Math.floor(elapsed/60)).padStart(2,'0')+':'+String(elapsed%60).padStart(2,'0');
     callPanel.innerHTML = '<div class="call-screen-content">'+avatar(person(call.peer)?.name || 'Bạn mới')+
@@ -562,6 +563,8 @@ function showCall() {
       '<button class="call-control '+(muted?'is-muted':'')+'" data-action="mute" aria-label="'+(muted?'Bật mic':'Tắt mic')+'" title="'+(muted?'Bật mic':'Tắt mic')+'">'+
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4m-4 0h8"/>'+
       (muted?'<path d="m4 4 16 16"/>':'')+'</svg><span>'+(muted?'Mic tắt':'Mic bật')+'</span></button>'+
+      '<button class="call-control '+(speaker?'':'is-muted')+'" data-action="speaker" aria-label="'+(speaker?'Tắt loa ngoài':'Bật loa ngoài')+'" title="'+(speaker?'Tắt loa ngoài':'Bật loa ngoài')+'">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M17 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/></svg><span>'+(speaker?'Loa ngoài':'Loa thoại')+'</span></button>'+
       '<button class="call-control hang-control" data-action="hang" aria-label="Kết thúc cuộc gọi" title="Kết thúc cuộc gọi">'+
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5c5.5-4.5 12.5-4.5 18 0l-2.3 4a1.5 1.5 0 0 1-2 .6l-2.2-1.2a1.5 1.5 0 0 1-.8-1.3v-1.1a14 14 0 0 0-3.4 0v1.1a1.5 1.5 0 0 1-.8 1.3l-2.2 1.2a1.5 1.5 0 0 1-2-.6z"/></svg><span>Kết thúc</span></button></div></div>';
     return;
@@ -572,6 +575,7 @@ async function hangUp(notify = true) {
   const current = call || pending;
   if (!current) return;
   const rejecting = Boolean(pending && current === pending);
+  window.GapCallAudio?.setCallAudio(false,false);
   notificationPort?.postMessage('call-ended');
   stopIncomingCallSound();
   call = pending = null;
@@ -616,6 +620,8 @@ async function begin(target,answering) {
   pending = null;
   clearTimeout(target.timer);
   call = target;
+  target.speakerOn = false;
+  window.GapCallAudio?.setCallAudio(true,false);
   target.status = 'Đang mở mic…';
   target.timer = setTimeout(() => { if (call === target) { void hangUp(); inform('Không thiết lập được cuộc gọi trong thời gian chờ.'); } },45000);
   showCall();
@@ -1293,6 +1299,13 @@ document.addEventListener('click',async event => {
       case 'mute': {
         const track = call?.stream?.getAudioTracks()[0];
         if (track) track.enabled = !track.enabled;
+        showCall();
+        break;
+      }
+      case 'speaker': {
+        if (!call) break;
+        call.speakerOn = !call.speakerOn;
+        window.GapCallAudio?.setCallAudio(true,call.speakerOn);
         showCall();
         break;
       }

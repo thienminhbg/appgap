@@ -220,7 +220,7 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .call-screen-content h1 { margin: 0; font-size: clamp(28px,7vw,38px); overflow-wrap: anywhere }
 .call-status { margin: 12px 0 3px; color: var(--muted); font-size: 1.05rem }
 .call-duration { min-height: 30px; margin: 0; color: var(--accent); font-size: 1.1rem; font-variant-numeric: tabular-nums }
-.call-screen-actions { display: flex; justify-content: center; gap: clamp(28px,12vw,56px); margin-top: 70px }
+.call-screen-actions { display: flex; justify-content: center; gap: clamp(14px,5vw,30px); margin-top: 70px }
 .call-control { position: relative; display: grid; place-items: center; min-width: 76px; width: 76px; height: 76px; min-height: 76px; margin-bottom: 30px; padding: 12px; border-radius: 50%; background: #fff; color: var(--accent); box-shadow: 0 6px 20px #33204b1c }
 .call-control svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .call-control span { position: absolute; top: calc(100% + 8px); width: 110px; font-size: .83rem; font-weight: 650 }
@@ -367,4 +367,3 @@ main[data-screen=feed] { padding-top: 14px }
   width: 32px; min-height: 32px; padding: 0; border-radius: 50%;
   background: #241a3be6; color: white; font-size: 22px; line-height: 1;
 }
-
