@@ -167,15 +167,26 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
   padding: 14px;
   background: var(--canvas);
 }
-.bubble { align-self: flex-start; max-width: 82%; margin: 0; padding: 9px 13px; background: #eee9f6; border-radius: 16px 16px 16px 4px; white-space: pre-wrap }
+.bubble { position: relative; align-self: flex-start; max-width: 82%; margin: 0; padding: 9px 34px 9px 13px; background: #eee9f6; border-radius: 16px 16px 16px 4px; white-space: pre-wrap }
 .bubble.mine { align-self: flex-end; background: var(--accent); color: white; border-radius: 16px 16px 4px 16px }
+.bubble.recalled { color: var(--muted); font-style: italic }
 .call-event { align-self: center; display: flex; align-items: center; gap: 8px; max-width: 90%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: white; color: var(--ink); font-size: .86rem }
 .call-event > span:first-child { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eee8fb; color: var(--accent); font-size: 1rem }
 .call-event small { color: var(--muted); white-space: nowrap }
 .call-event.mine > span:first-child { background: var(--accent); color: white }
 .chat-image { display: block; width: auto; max-width: min(250px,65vw); max-height: 340px; margin-top: 4px; border-radius: 12px; object-fit: contain; }
-.chat-audio { display: block; width: min(260px,68vw); max-width: 100%; margin-top: 3px; }
+.chat-audio-player { position: relative; display: flex; align-items: center; gap: 5px; width: min(290px,68vw); max-width: 100%; min-height: 38px; margin: 4px 0; white-space: nowrap; }
+.chat-audio-play { display: grid; place-items: center; flex: none; width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%; background: #fff; color: var(--accent); }
+.bubble.mine .chat-audio-play { color: var(--accent) }
+.chat-audio-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .8rem; }
+.chat-audio-time, .chat-audio-length { font-size: .76rem; font-variant-numeric: tabular-nums; }
+.chat-audio-source { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .chat-audio-duration { display: block; margin: 4px 0 2px; font-size: .78rem; opacity: .82 }
+.message-actions { position: absolute; z-index: 3; top: 2px; right: 3px; }
+.message-actions > summary { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 8px; list-style: none; cursor: pointer; font-weight: 800; line-height: 1; background: #ffffffba; color: var(--ink); }
+.message-actions > summary::-webkit-details-marker { display: none }
+.message-action-menu { position: absolute; top: 27px; right: 0; display: grid; min-width: 150px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: white; color: var(--ink); box-shadow: 0 5px 18px #25144730; }
+.message-action-menu button { background: white; color: var(--ink); text-align: left; white-space: nowrap; }
 .chat-form { gap: 7px; padding: 10px 13px; border-top: 1px solid var(--line) }
 .chat-form input[name="body"] { flex: 1; min-width: 0; margin: 0; }
 .chat-tool { flex: none; width: 42px; min-width: 42px; height: 42px; padding: 5px; font-size: 20px; }
@@ -250,12 +261,13 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
   main { padding: 18px }
   .messenger { display: block }
   .conversation-placeholder, main.in-conversation .inbox-panel { display: none }
-  main.in-conversation { display: flex; padding: 0; }
-  main.in-conversation .messenger { display: flex; flex: 1; min-width: 0; }
-  .conversation { flex: 1; border: 0; border-radius: 0; }
+  main.in-conversation { display: flex; padding: 0; min-height: 0; overflow: hidden; }
+  main.in-conversation .messenger { display: flex; flex: 1; min-width: 0; min-height: 0; }
+  .conversation { flex: 1; min-height: 0; border: 0; border-radius: 0; }
   .back-button { display: inline-block }
-  .chatlog { min-height: 160px; max-height: 58dvh }
-  .chat-form { position: sticky; bottom: 0; background: var(--surface); }
+  .chatlog { min-height: 0; max-height: none; }
+  .chat-composer-dock { position: sticky; z-index: 4; bottom: 0; flex: none; background: var(--surface); padding-bottom: env(safe-area-inset-bottom); }
+  .chat-form { background: var(--surface); }
 }
 
 .avatar { overflow: hidden }

@@ -17,6 +17,7 @@ db.exec(`
     block_calls INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
+  CREATE TABLE IF NOT EXISTS message_hidden (message_id INTEGER NOT NULL, profile TEXT NOT NULL, PRIMARY KEY (message_id,profile));
   CREATE TABLE IF NOT EXISTS message_media (
     message_id INTEGER PRIMARY KEY, version TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
     duration_seconds INTEGER NOT NULL DEFAULT 0
@@ -67,6 +68,9 @@ if (!db.prepare('PRAGMA table_info(profile_settings)').all().some(column => colu
 }
 if (!db.prepare('PRAGMA table_info(message_media)').all().some(column => column.name==='duration_seconds')) {
   db.exec('ALTER TABLE message_media ADD COLUMN duration_seconds INTEGER NOT NULL DEFAULT 0');
+}
+if (!db.prepare('PRAGMA table_info(messages)').all().some(column => column.name==='recalled_at')) {
+  db.exec('ALTER TABLE messages ADD COLUMN recalled_at INTEGER');
 }
 for (const [column,definition] of [['gender',"TEXT NOT NULL DEFAULT ''"],['birth_date',"TEXT NOT NULL DEFAULT ''"],['region',"TEXT NOT NULL DEFAULT ''"]]) {
   if (!db.prepare('PRAGMA table_info(profiles)').all().some(item => item.name===column)) {
@@ -164,7 +168,7 @@ function formatPost(post) {
 }
 const postImage = db.prepare('SELECT mime,data FROM post_media WHERE version=?');
 const messageMedia = db.prepare(`SELECT mm.mime,mm.data FROM message_media mm JOIN messages m ON m.id=mm.message_id
-  WHERE mm.version=? AND (m.sender=? OR m.recipient=?)`);
+  WHERE mm.version=? AND m.recalled_at IS NULL AND (m.sender=? OR m.recipient=?)`);
 const ipRegionCache = new Map();
 async function regionFromIp(req) {
   const forwarded = req.headers['x-forwarded-for'];
@@ -369,11 +373,17 @@ createServer(async (req, res) => {
       const settings = getSettings.get(me.id);
       const after = Math.max(0,Number(url.searchParams.get('after')) || 0);
       const messagesAfter = Math.max(0,Number(url.searchParams.get('messagesAfter')) || 0);
+      const recallsAfterAt = Math.max(0,Number(url.searchParams.get('recallsAfterAt')) || 0);
+      const recallsAfterId = Math.max(0,Number(url.searchParams.get('recallsAfterId')) || 0);
       return json(res,200,{
         settings:Object.fromEntries(Object.entries(settings).map(([key,value]) => [key,Boolean(value)])),
         people:db.prepare('SELECT id,name FROM profiles ORDER BY name').all(),
         signals:db.prepare('SELECT * FROM signals WHERE recipient=? AND id>? AND at>? ORDER BY id LIMIT 100').all(me.id,after,now-90000),
-        messages:db.prepare('SELECT id,sender,body,at FROM messages WHERE recipient=? AND id>? ORDER BY id LIMIT 100').all(me.id,messagesAfter)
+        messages:db.prepare(`SELECT id,sender,body,at,recalled_at AS recalledAt FROM messages WHERE recipient=? AND id>?
+          AND NOT EXISTS (SELECT 1 FROM message_hidden WHERE message_id=messages.id AND profile=?) ORDER BY id LIMIT 100`).all(me.id,messagesAfter,me.id),
+        recalls:db.prepare(`SELECT id,recalled_at AS recalledAt FROM messages WHERE recipient=? AND recalled_at IS NOT NULL
+          AND (recalled_at>? OR (recalled_at=? AND id>?)) ORDER BY recalled_at,id LIMIT 100`)
+          .all(me.id,recallsAfterAt,recallsAfterAt,recallsAfterId)
       });
     }
     if (get && path === '/api/state') {
@@ -391,33 +401,36 @@ createServer(async (req, res) => {
         peerBlocks:getRelationship(me.id,peer),
         typing:Boolean(typingTo.get(peer,me.id,now)),
         inbox:db.prepare(`WITH activity AS (
-          SELECT id, recipient AS peer, body, 0 AS incoming FROM messages WHERE sender=?
+          SELECT id, recipient AS peer, body, recalled_at, 0 AS incoming FROM messages WHERE sender=?
+            AND NOT EXISTS (SELECT 1 FROM message_hidden WHERE message_id=messages.id AND profile=?)
           UNION ALL
-          SELECT id, sender AS peer, body, 1 AS incoming FROM messages WHERE recipient=?
+          SELECT id, sender AS peer, body, recalled_at, 1 AS incoming FROM messages WHERE recipient=?
+            AND NOT EXISTS (SELECT 1 FROM message_hidden WHERE message_id=messages.id AND profile=?)
         ), ranked AS (
           SELECT activity.*, ROW_NUMBER() OVER (PARTITION BY activity.peer ORDER BY id DESC) AS position,
-            SUM(CASE WHEN incoming=1 AND id>COALESCE(read_positions.message,0) THEN 1 ELSE 0 END)
+            SUM(CASE WHEN incoming=1 AND recalled_at IS NULL AND id>COALESCE(read_positions.message,0) THEN 1 ELSE 0 END)
               OVER (PARTITION BY activity.peer) AS unread,
             MAX(CASE WHEN incoming=1 THEN id ELSE 0 END) OVER (PARTITION BY activity.peer) AS latestIncoming,
             MAX(COALESCE(read_positions.message,0),COALESCE(delivery_positions.message,0)) AS delivered
           FROM activity LEFT JOIN read_positions ON read_positions.reader=? AND read_positions.peer=activity.peer
           LEFT JOIN delivery_positions ON delivery_positions.recipient=? AND delivery_positions.peer=activity.peer
         )
-        SELECT peer,body,unread,latestIncoming,delivered FROM ranked WHERE position=1 ORDER BY id DESC`).all(me.id,me.id,me.id,me.id),
-        messages:db.prepare(`SELECT recent.*,
-          (SELECT version FROM message_media WHERE message_id=recent.id) AS media,
-          (SELECT kind FROM message_media WHERE message_id=recent.id) AS mediaKind,
-          (SELECT duration_seconds FROM message_media WHERE message_id=recent.id) AS mediaDuration,
+        SELECT peer,body,unread,latestIncoming,delivered FROM ranked WHERE position=1 ORDER BY id DESC`).all(me.id,me.id,me.id,me.id,me.id,me.id),
+        messages:db.prepare(`SELECT recent.*,recent.recalled_at AS recalledAt,
+          (SELECT version FROM message_media WHERE message_id=recent.id AND recent.recalled_at IS NULL) AS media,
+          (SELECT kind FROM message_media WHERE message_id=recent.id AND recent.recalled_at IS NULL) AS mediaKind,
+          (SELECT duration_seconds FROM message_media WHERE message_id=recent.id AND recent.recalled_at IS NULL) AS mediaDuration,
           CASE
           WHEN recent.id<=read_positions.message THEN 'seen'
           WHEN recent.id<=delivery_positions.message THEN 'delivered'
           ELSE 'sent'
           END AS receipt
-          FROM (SELECT * FROM messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)
+          FROM (SELECT * FROM messages WHERE ((sender=? AND recipient=?) OR (sender=? AND recipient=?))
+            AND NOT EXISTS (SELECT 1 FROM message_hidden WHERE message_id=messages.id AND profile=?)
             ORDER BY id DESC LIMIT 100) AS recent
           LEFT JOIN read_positions ON read_positions.reader=recent.recipient AND read_positions.peer=recent.sender
           LEFT JOIN delivery_positions ON delivery_positions.recipient=recent.recipient AND delivery_positions.peer=recent.sender
-          ORDER BY recent.id`).all(me.id,peer,peer,me.id),
+          ORDER BY recent.id`).all(me.id,peer,peer,me.id,me.id),
         calls:peer ? db.prepare(`SELECT call_id AS callId,caller,recipient,started_at AS startedAt,
           answered_at AS answeredAt,ended_at AS endedAt,status FROM call_logs
           WHERE (caller=? AND recipient=?) OR (caller=? AND recipient=?)
@@ -557,6 +570,36 @@ createServer(async (req, res) => {
         throw error;
       }
       clearTyping.run(me.id,body.to);
+    } else if (path === '/api/message-action') {
+      if (!Number.isSafeInteger(body.id) || !['delete','recall'].includes(body.action)) {
+        return json(res,400,{error:'Thao tác tin nhắn không hợp lệ.'});
+      }
+      const message = db.prepare('SELECT id,sender,recipient,recalled_at AS recalledAt FROM messages WHERE id=?').get(body.id);
+      if (!message || (message.sender!==me.id && message.recipient!==me.id)) return json(res,404,{error:'Không tìm thấy tin nhắn.'});
+      if (body.action==='delete') {
+        db.prepare('INSERT OR IGNORE INTO message_hidden (message_id,profile) VALUES (?,?)').run(message.id,me.id);
+        return json(res,200,{ok:true,action:'delete'});
+      }
+      if (message.sender!==me.id) return json(res,403,{error:'Chỉ người gửi mới có thể thu hồi tin nhắn.'});
+      if (message.recalledAt) return json(res,409,{error:'Tin nhắn đã được thu hồi.'});
+      const readPosition = db.prepare('SELECT message FROM read_positions WHERE reader=? AND peer=?').get(message.recipient,message.sender);
+      if ((readPosition?.message || 0)>=message.id) return json(res,409,{error:'Bên nhận đã xem nên không thể thu hồi tin nhắn.'});
+      db.exec('BEGIN');
+      try {
+        const current = db.prepare('SELECT recalled_at FROM messages WHERE id=? AND sender=?').get(message.id,me.id);
+        const latestRead = db.prepare('SELECT message FROM read_positions WHERE reader=? AND peer=?').get(message.recipient,message.sender);
+        if (current?.recalled_at || (latestRead?.message || 0)>=message.id) {
+          db.exec('ROLLBACK');
+          return json(res,409,{error:'Bên nhận đã xem nên không thể thu hồi tin nhắn.'});
+        }
+        db.prepare("UPDATE messages SET body='Tin nhắn đã thu hồi',recalled_at=? WHERE id=? AND sender=?").run(now,message.id,me.id);
+        db.prepare('DELETE FROM message_media WHERE message_id=?').run(message.id);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      return json(res,200,{ok:true,action:'recall'});
     } else if (path === '/api/nearby') {
       if (body.enabled === false) {
         db.prepare('DELETE FROM nearby_locations WHERE profile=?').run(me.id);

@@ -164,7 +164,9 @@ public final class CallForegroundService extends Service {
         HttpURLConnection connection = null;
         try {
             String server = p.getString("server","https://v2.snapfyp.pro");
-            String query = server+"/api/notifications?after="+p.getLong("signal-cursor",0)+"&messagesAfter="+p.getLong("message-cursor",0);
+            String query = server+"/api/notifications?after="+p.getLong("signal-cursor",0)+
+                "&messagesAfter="+p.getLong("message-cursor",0)+
+                "&recallsAfterAt="+p.getLong("recall-cursor-at",0)+"&recallsAfterId="+p.getLong("recall-cursor-id",0);
             connection = (HttpURLConnection)new URL(query).openConnection();
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(8000);
@@ -178,6 +180,7 @@ public final class CallForegroundService extends Service {
             while ((count=input.read(buffer))!=-1) output.write(buffer,0,count);
             JSONObject state = new JSONObject(new String(output.toByteArray(),StandardCharsets.UTF_8));
             processSignals(state.optJSONArray("signals"),state.optJSONArray("people"));
+            processRecalls(state.optJSONArray("recalls"));
             JSONObject settings = state.optJSONObject("settings");
             if (settings!=null) {
                 p.edit().putBoolean("call-sound",settings.optBoolean("callSound",true))
@@ -289,7 +292,8 @@ public final class CallForegroundService extends Service {
         for (int i=0;i<messages.length();i++) {
             JSONObject message = messages.getJSONObject(i);
             long id = message.optLong("id",0);
-            if (id>newest) { newest=id; latest=message; }
+            if (id>newest) newest=id;
+            if (id>cursor && message.optLong("recalledAt",0)==0) latest=message;
         }
         if (latest!=null && !p.getBoolean("visible",true) && p.getBoolean("message-notifications",true)) {
             String text = p.getBoolean("message-preview",true)?latest.optString("body","Bạn có tin nhắn mới"):"Bạn có tin nhắn mới";
@@ -297,6 +301,25 @@ public final class CallForegroundService extends Service {
                 latest.optLong("id",0),p.getBoolean("message-sound",true));
         }
         if (newest>cursor) p.edit().putLong("message-cursor",newest).apply();
+    }
+
+    private void processRecalls(JSONArray recalls) throws Exception {
+        if (recalls==null) return;
+        SharedPreferences p = prefs(this);
+        long cursorAt = p.getLong("recall-cursor-at",0), cursorId = p.getLong("recall-cursor-id",0);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        for (int i=0;i<recalls.length();i++) {
+            JSONObject recall = recalls.getJSONObject(i);
+            long at = recall.optLong("recalledAt",0), id = recall.optLong("id",0);
+            if (at<cursorAt || (at==cursorAt && id<=cursorId)) continue;
+            if (p.getLong("notified-message-id",0)==id) {
+                if (manager!=null) manager.cancel(MESSAGE_ID);
+                p.edit().remove("notified-message-id").apply();
+            }
+            cursorAt=at;
+            cursorId=id;
+        }
+        p.edit().putLong("recall-cursor-at",cursorAt).putLong("recall-cursor-id",cursorId).apply();
     }
 
     public static void showMessageNotification(Context context, String title, String text, long messageId, boolean withSound) {
