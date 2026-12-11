@@ -266,12 +266,23 @@ main[data-screen=feed] { padding-top: 14px }
 .reaction-action { display: flex; justify-content: center; min-width: 0 }
 .reaction-picker { position: absolute; left: 0; bottom: calc(100% + 2px); z-index: 1; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 24px; background: white; box-shadow: 0 6px 18px #33204b26 }
 .reaction-picker button { min-height: 36px; padding: 4px 6px; background: transparent; font-size: 20px }
-#reactors-dialog { width: min(420px, calc(100% - 28px)); max-height: 80dvh; border: 1px solid var(--line); border-radius: 22px; padding: 16px; color: inherit }
-#reactors-dialog::backdrop { background: #241a3b66 }
+#reactors-dialog, #followers-dialog { width: min(420px, calc(100% - 28px)); max-height: 80dvh; border: 1px solid var(--line); border-radius: 22px; padding: 16px; color: inherit }
+#reactors-dialog::backdrop, #followers-dialog::backdrop { background: #241a3b66 }
 #reaction-filter { display: block; margin-top: 4px; padding: 7px; font: inherit }
-#reaction-people { margin: 0 0 10px; padding: 0; list-style: none }
-#reaction-people li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line) }
+#reaction-people, #follower-people { margin: 0 0 10px; padding: 0; list-style: none }
+#reaction-people li, #follower-people li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line) }
 .comment .comment-author { font-weight: 700; font-size: 1rem }
 .reaction-summary { min-width: 0 }
 .reaction-names button, .profile-link strong { overflow-wrap: anywhere }
 .engagement > button { flex: none }
+.profile-stats {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px;
+  margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.profile-stats > * {
+  display: grid; align-content: start; justify-items: center; gap: 2px; min-width: 0;
+  padding: 8px 4px; color: inherit; background: var(--canvas); border-radius: 12px; text-align: center;
+}
+.profile-stats strong { font-size: 1.2rem; font-weight: 800; overflow-wrap: anywhere }
+.profile-stats span { color: var(--muted); font-size: .78rem; font-weight: 650 }
+.profile-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px }

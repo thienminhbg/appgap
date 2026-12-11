@@ -9,6 +9,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, author TEXT, body TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS likes (post INTEGER, author TEXT, kind TEXT NOT NULL DEFAULT 'like', PRIMARY KEY (post,author));
+  CREATE TABLE IF NOT EXISTS follows (
+    profile TEXT NOT NULL, follower TEXT NOT NULL,
+    PRIMARY KEY (profile,follower), CHECK (profile<>follower)
+  );
   CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY, post INTEGER, author TEXT, body TEXT, at INTEGER, parent INTEGER, thread INTEGER
   );
@@ -28,6 +32,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS messages_pair ON messages(sender,recipient,id);
   CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient,id);
   CREATE INDEX IF NOT EXISTS comments_post ON comments(post,id);
+  CREATE INDEX IF NOT EXISTS posts_author ON posts(author,id);
   CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
 `);
 const commentColumns = new Set(db.prepare('PRAGMA table_info(comments)').all().map(column => column.name));
@@ -83,6 +88,17 @@ const listReactors = db.prepare(`SELECT profiles.id,profiles.name,likes.kind,
   FROM likes JOIN profiles ON profiles.id=likes.author
   WHERE post=? AND likes.author>? AND (?='' OR likes.kind=?)
   ORDER BY likes.author LIMIT 51`);
+const listFollowers = db.prepare(`SELECT ${profileFields} FROM follows
+  JOIN profiles ON profiles.id=follows.follower WHERE follows.profile=? AND follows.follower>?
+  ORDER BY follows.follower LIMIT 51`);
+const profileStats = db.prepare(`SELECT
+  (SELECT COUNT(*) FROM follows WHERE profile=?) AS followers,
+  (SELECT COUNT(*) FROM posts WHERE author=?) AS posts,
+  (SELECT COUNT(*) FROM posts JOIN likes ON likes.post=posts.id WHERE posts.author=?) AS likes,
+  EXISTS(SELECT 1 FROM follows WHERE profile=? AND follower=?) AS following`);
+function getProfileStats(profile,viewer) {
+  return profileStats.get(profile,profile,profile,profile,viewer);
+}
 function formatPost(post) {
   if (!post) return null;
   return {...post,liked:Number(Boolean(post.reaction)),
@@ -238,6 +254,14 @@ createServer(async (req, res) => {
       if (more) people.pop();
       return json(res,200,{people,next:more?people.at(-1).id:null});
     }
+    if (get && path === '/api/followers') {
+      const profile = url.searchParams.get('profile');
+      if (!profile || !publicProfile.get(profile)) return json(res,404,{error:'Không tìm thấy hồ sơ.'});
+      const people = listFollowers.all(profile,url.searchParams.get('after') || '');
+      const more = people.length>50;
+      if (more) people.pop();
+      return json(res,200,{people,next:more?people.at(-1).id:null});
+    }
     if (get && path === '/api/state') {
       const peer = url.searchParams.get('peer') || '';
       const after = Number(url.searchParams.get('after')) || 0;
@@ -273,6 +297,7 @@ createServer(async (req, res) => {
           ORDER BY recent.id`).all(me.id,peer,peer,me.id),
         posts:feedPosts.all(me.id).map(formatPost),
         wall:profile ? profilePosts.all(me.id,profile).map(formatPost) : [],
+        profileStats:profile ? getProfileStats(profile,me.id) : null,
         shared:postId>0 && Number.isSafeInteger(postId) ? formatPost(sharedPost.get(me.id,postId)) : null,
         signals:db.prepare('SELECT * FROM signals WHERE recipient=? AND id>? AND at>? ORDER BY id LIMIT 100').all(me.id,after,now-90000)
       });
@@ -322,6 +347,14 @@ createServer(async (req, res) => {
       const name = clean(body.name,40);
       if (!name) return json(res,400,{error:'Nhập tên hiển thị.'});
       db.prepare('UPDATE profiles SET name=?, bio=? WHERE id=?').run(name,clean(body.bio,240),me.id);
+    } else if (path === '/api/follow') {
+      if (typeof body.profile !== 'string' || body.profile === me.id || typeof body.following !== 'boolean') {
+        return json(res,400,{error:'Không thể theo dõi hồ sơ này.'});
+      }
+      if (!publicProfile.get(body.profile)) return json(res,404,{error:'Không tìm thấy hồ sơ.'});
+      if (body.following) db.prepare('INSERT OR IGNORE INTO follows (profile,follower) VALUES (?,?)').run(body.profile,me.id);
+      else db.prepare('DELETE FROM follows WHERE profile=? AND follower=?').run(body.profile,me.id);
+      return json(res,200,{stats:getProfileStats(body.profile,me.id)});
     } else if (path === '/api/message') {
       const content = clean(body.body,2000);
       if (!content) return json(res,400,{error:'Nhập nội dung.'});

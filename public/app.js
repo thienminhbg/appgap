@@ -6,6 +6,7 @@ const unreadBadge = document.querySelector('#unread-badge');
 const callPanel = document.querySelector('#call');
 const remote = document.querySelector('#remote');
 const reactorsDialog = document.querySelector('#reactors-dialog');
+const followersDialog = document.querySelector('#followers-dialog');
 const reactorFilter = document.querySelector('#reaction-filter');
 let token = localStorage.getItem('gap-token');
 function postFromUrl() {
@@ -27,6 +28,8 @@ const postReactions = {
   wow:['😮','Bất ngờ'],sad:['😢','Buồn'],angry:['😠','Phẫn nộ']
 };
 let reactionPicker, reactorsPage;
+let followersPage;
+const formatCount = new Intl.NumberFormat('vi-VN').format;
 const receipts = {sent:'Đã gửi',delivered:'Đã nhận',seen:'Đã xem'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
@@ -122,10 +125,20 @@ function acknowledgeDelivery(inbox) {
 function photoEditor(kind,label) {
   return '<label>'+label+'<input type="file" name="'+kind+'" accept="image/jpeg,image/png,image/webp"></label>';
 }
-function profileSummary(profile) {
+function profileSummary(profile,stats) {
+  const count = key => stats ? formatCount(stats[key]) : '—';
+  const metrics = '<div class="profile-stats">'+
+    '<button data-action="followers" data-id="'+escape(profile.id)+'"><strong>'+count('followers')+'</strong><span>Người theo dõi</span></button>'+
+    '<div title="Tổng lượt bày tỏ cảm xúc trên các bài đã đăng"><strong>'+count('likes')+'</strong><span>Lượt thích</span></div>'+
+    '<button data-action="profile-posts"><strong>'+count('posts')+'</strong><span>Bài đăng</span></button></div>';
+  const own = profile.id === state.me.id;
+  const actions = own ? '' : '<div class="profile-actions"><button class="'+(stats?.following?'':'primary')+'" data-action="follow" data-id="'+
+    escape(profile.id)+'" data-following="'+Boolean(stats?.following)+'" aria-pressed="'+Boolean(stats?.following)+'"'+
+    (stats?'':' disabled')+'>'+(stats?.following?'Đang theo dõi':'Theo dõi')+'</button>'+
+    '<button data-action="peer" data-id="'+escape(profile.id)+'">Nhắn tin</button></div>';
   return '<div class="profile-cover">'+(profile.cover?'<img alt="Ảnh bìa" src="'+photoUrl(profile,'cover')+'">':'')+
     '</div><div class="profile-summary">'+avatar(profile.name,profile)+'<h2>'+escape(profile.name)+'</h2>'+
-    (profile.bio?'<p>'+escape(profile.bio)+'</p>':'')+'</div>';
+    (profile.bio?'<p>'+escape(profile.bio)+'</p>':'')+metrics+actions+'</div>';
 }
 function emojiButtons() {
   return reactions.map(emoji => '<button type="button" data-action="emoji" aria-label="Chèn '+emoji+'">'+emoji+'</button>').join('');
@@ -207,7 +220,7 @@ function render() {
     const own = profile.id === state.me.id;
     main.innerHTML = '<h1>'+(own?'Cá nhân':'Hồ sơ')+'</h1><section class="card profile-card"></section>'+
       (own ? '<form class="card" data-form="profile"><h2>Chỉnh sửa hồ sơ</h2><label>Tên hiển thị<input name="name" maxlength="40" required value="'+escape(profile.name)+'"></label><label>Giới thiệu<textarea name="bio" maxlength="240">'+escape(profile.bio)+'</textarea></label><button class="primary">Lưu hồ sơ</button></form><section class="card"><h2>Ảnh hồ sơ</h2>'+photoEditor('avatar','Tải ảnh đại diện')+photoEditor('cover','Tải ảnh bìa')+'</section><section class="card"><label class="sound-control"><input id="sound-enabled" type="checkbox" '+(soundsEnabled?'checked':'')+'> Âm báo tin nhắn và tiếng gõ</label></section>' :
-        '<button class="primary" data-action="peer" data-id="'+escape(profile.id)+'">Nhắn tin</button>')+
+        '')+
       '<section class="profile-wall" aria-label="Bài viết đã đăng"><h2>Bài viết đã đăng</h2><div id="wall"></div></section>';
   }
   update();
@@ -235,8 +248,10 @@ function update() {
     main.querySelector('#comments').hidden = !detail;
   }
   if (page === 'profile') {
-    patch('.profile-card',profileSummary(currentProfile()));
-    const wall = state.wallProfile === currentProfile().id ? state.wall : [];
+    const profile = currentProfile();
+    const current = state.wallProfile === profile.id;
+    patch('.profile-card',profileSummary(profile,current ? state.profileStats : null));
+    const wall = current ? state.wall : [];
     patch('#wall',wall.map(post => postCard(post)).join('') || '<p class="muted">Chưa có bài viết.</p>');
   }
   if (page === 'nearby') renderNearby();
@@ -686,11 +701,49 @@ main.addEventListener('change',async event => {
 function showProfile(id = '') {
   if (id && !person(id)) return;
   if (reactorsDialog.open) reactorsDialog.close();
+  if (followersDialog.open) followersDialog.close();
   profilePeer = id === state.me.id ? '' : id;
   clearPostRoute();
   page = 'profile';
   render();
   void refresh();
+}
+async function fetchFollowers(list) {
+  const params = new URLSearchParams({profile:list.profile,after:list.next || ''});
+  const more = followersDialog.querySelector('[data-action="more-followers"]');
+  more.disabled = true;
+  try {
+    const result = await api('followers?'+params);
+    if (followersPage !== list) return;
+    list.people.push(...result.people);
+    list.next = result.next;
+    followersDialog.querySelector('#follower-people').innerHTML = list.people.map(user =>
+      '<li><button class="profile-link" data-action="view-profile" data-id="'+escape(user.id)+'">'+
+      avatar(user.name,user)+'<strong>'+escape(user.name)+'</strong></button></li>'
+    ).join('') || '<li>Chưa có người theo dõi.</li>';
+    more.hidden = !result.next;
+  } finally {
+    if (followersPage === list) more.disabled = false;
+  }
+}
+async function openFollowers(profile) {
+  const list = {profile,people:[],next:null};
+  followersPage = list;
+  if (!followersDialog.open) followersDialog.showModal();
+  followersDialog.querySelector('#follower-people').innerHTML = '<li>Đang tải…</li>';
+  followersDialog.querySelector('[data-action="more-followers"]').hidden = true;
+  await fetchFollowers(list);
+}
+async function changeFollow(button) {
+  button.disabled = true;
+  const profile = button.dataset.id;
+  const result = await api('follow',{profile,following:button.dataset.following === 'false'});
+  if (poll) await poll.catch(() => {});
+  if (page === 'profile' && currentProfile().id === profile && state.wallProfile === profile) {
+    state.profileStats = result.stats;
+    update();
+  }
+  await refresh();
 }
 function openConversation(id) {
   if (!person(id) || id === state.me.id) return;
@@ -726,6 +779,10 @@ document.addEventListener('click',async event => {
     switch (button.dataset.action) {
       case 'my-profile': if (page !== 'profile' || profilePeer) showProfile(); break;
       case 'view-profile': showProfile(button.dataset.id); break;
+      case 'follow': await changeFollow(button); break;
+      case 'followers': await openFollowers(button.dataset.id); break;
+      case 'more-followers': if (followersPage?.next) await fetchFollowers(followersPage); break;
+      case 'profile-posts': main.querySelector('.profile-wall')?.scrollIntoView({block:'start'}); break;
       case 'back-inbox': closeConversation(); break;
       case 'open-notice':
       case 'peer': openConversation(button.dataset.id); break;
