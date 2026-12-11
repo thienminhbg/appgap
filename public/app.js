@@ -19,6 +19,7 @@ const photoCropEmpty = document.querySelector('#photo-crop-empty');
 const reactorFilter = document.querySelector('#reaction-filter');
 const settingsDialog = document.querySelector('#settings-dialog');
 const settingsTrigger = document.querySelector('#settings-trigger');
+const audioRecordLimit = 20*1024*1024;
 let token = localStorage.getItem('gap-token');
 function postFromUrl() {
   const id = Number(new URLSearchParams(location.search).get('post'));
@@ -34,6 +35,9 @@ let photoAlignment = {x:.5,y:.5,zoom:1};
 const photoPointers = new Map();
 let photoGestureMoved = false, photoGestureMulti = false, photoLastTap = null, photoPinchStart = null;
 let callClock;
+let chatAttachment = null, chatAttachmentUrl = '', voiceRecorder = null, voiceStream = null, voiceChunks = [], voiceTooLarge = false, voiceDiscarded = false;
+const chatMediaUrls = new Map(), chatMediaPending = new Map();
+let chatMediaObserver = null, chatMediaEpoch = 0;
 let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
@@ -60,6 +64,13 @@ function avatar(name,profile) {
 }
 const person = id => state?.people.find(user => user.id === id);
 const time = at => new Date(at).toLocaleString('vi-VN',{dateStyle:'short',timeStyle:'short'});
+const relativeTime = at => Math.max(1,Math.floor((Date.now()-at)/60000))+' phút trước';
+function activityText(profile) {
+  if (profile.active) return '<small class="activity-status is-online">Đang hoạt động</small>';
+  if (!profile.lastActive) return '<small class="activity-status is-offline">Chưa hoạt động</small>';
+  const minutes = Math.max(1,Math.floor((Date.now()-profile.lastActive)/60000));
+  return '<small class="activity-status is-offline">Truy cập '+minutes+' phút trước</small>';
+}
 const visible = () => document.visibilityState === 'visible';
 const viewingConversation = id => page === 'chat' && peer === id && visible();
 const currentProfile = () => person(profilePeer) || state.me;
@@ -97,6 +108,149 @@ async function api(path,body) {
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error),{status:response.status});
   return result;
+}
+function clearChatAttachment() {
+  if (chatAttachmentUrl) URL.revokeObjectURL(chatAttachmentUrl);
+  chatAttachmentUrl = '';
+  chatAttachment = null;
+  const input = document.querySelector('#chat-media-input');
+  if (input) input.value = '';
+  const preview = document.querySelector('#chat-attachment-preview');
+  if (preview) { preview.hidden = true; preview.innerHTML = ''; }
+}
+function setChatAttachment(attachment) {
+  clearChatAttachment();
+  chatAttachment = attachment;
+  chatAttachmentUrl = URL.createObjectURL(attachment.blob);
+  const preview = document.querySelector('#chat-attachment-preview');
+  if (!preview) return;
+  const content = attachment.kind === 'image'
+    ? '<img src="'+chatAttachmentUrl+'" alt="Ảnh sắp gửi">'
+    : '<audio controls src="'+chatAttachmentUrl+'"></audio><span>Tin nhắn thoại</span>';
+  preview.innerHTML = content+'<button type="button" data-action="clear-chat-attachment" aria-label="Bỏ tệp đính kèm">×</button>';
+  preview.hidden = false;
+}
+function discardChatDraft() {
+  if (voiceRecorder?.state === 'recording') {
+    voiceDiscarded = true;
+    voiceRecorder.stop();
+  }
+  clearChatAttachment();
+}
+function clearChatMediaCache() {
+  chatMediaEpoch++;
+  chatMediaObserver?.disconnect();
+  chatMediaObserver = null;
+  for (const url of chatMediaUrls.values()) URL.revokeObjectURL(url);
+  chatMediaUrls.clear();
+  chatMediaPending.clear();
+}
+function setChatMediaSource(element,url) {
+  element.dataset.objectUrl = url;
+  element.src = url;
+  if (element instanceof HTMLAudioElement) element.load();
+}
+function hydrateChatMedia(element) {
+  if (element.dataset.loadingMedia==='true') return;
+  const version = element.dataset.mediaVersion;
+  if (!version) return;
+  const cached = chatMediaUrls.get(version);
+  if (cached) { setChatMediaSource(element,cached); return; }
+  element.dataset.loadingMedia = 'true';
+  if (chatMediaPending.has(version)) {
+    void chatMediaPending.get(version).then(url => { if (url && element.isConnected) setChatMediaSource(element,url); })
+      .finally(() => { delete element.dataset.loadingMedia; });
+    return;
+  }
+  const epoch = chatMediaEpoch;
+  const request = fetch('/api/message-media/'+encodeURIComponent(version),{headers:{Authorization:'Bearer '+(token || '')}})
+    .then(response => response.ok ? response.blob() : null)
+    .then(blob => {
+      if (!blob) return null;
+      const url = URL.createObjectURL(blob);
+      if (epoch !== chatMediaEpoch) { URL.revokeObjectURL(url); return null; }
+      chatMediaUrls.set(version,url);
+      while (chatMediaUrls.size>8) {
+        const [oldVersion,oldUrl] = chatMediaUrls.entries().next().value;
+        chatMediaUrls.delete(oldVersion);
+        for (const media of main.querySelectorAll('[data-object-url]')) {
+          if (media.dataset.objectUrl===oldUrl) { media.removeAttribute('src'); delete media.dataset.objectUrl; if (media instanceof HTMLAudioElement) media.load(); }
+        }
+        URL.revokeObjectURL(oldUrl);
+      }
+      return url;
+    }).catch(() => null).finally(() => chatMediaPending.delete(version));
+  chatMediaPending.set(version,request);
+  void request.then(url => { if (url && element.isConnected) setChatMediaSource(element,url); })
+    .finally(() => { delete element.dataset.loadingMedia; });
+}
+function observeChatMedia() {
+  const log = main.querySelector('.chatlog');
+  if (!log) return;
+  chatMediaObserver?.disconnect();
+  const media = [...log.querySelectorAll('[data-media-version]')];
+  if ('IntersectionObserver' in window) {
+    chatMediaObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) {
+        chatMediaObserver.unobserve(entry.target);
+        hydrateChatMedia(entry.target);
+      }
+    },{root:log,rootMargin:'120px'});
+    media.forEach(element => chatMediaObserver.observe(element));
+  } else media.slice(-5).forEach(hydrateChatMedia);
+}
+async function toggleVoiceRecording(button) {
+  if (voiceRecorder?.state === 'recording') {
+    button.disabled = true;
+    voiceRecorder.stop();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Thiết bị này chưa hỗ trợ ghi âm.');
+  voiceStream = await navigator.mediaDevices.getUserMedia({audio:true});
+  const formats = ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'];
+  const mimeType = formats.find(type => MediaRecorder.isTypeSupported(type));
+  voiceChunks = [];
+  voiceTooLarge = false;
+  voiceDiscarded = false;
+  voiceRecorder = new MediaRecorder(voiceStream,mimeType?{mimeType}:undefined);
+  voiceRecorder.ondataavailable = event => {
+    if (!event.data.size || voiceTooLarge) return;
+    voiceChunks.push(event.data);
+    if (voiceChunks.reduce((sum,chunk) => sum+chunk.size,0)>audioRecordLimit) {
+      voiceTooLarge = true;
+      voiceRecorder.stop();
+    }
+  };
+  voiceRecorder.onstop = () => {
+    voiceStream?.getTracks().forEach(track => track.stop());
+    voiceStream = null;
+    const recorder = voiceRecorder;
+    voiceRecorder = null;
+    const recordButton = main.querySelector('[data-action="record-audio"]');
+    if (recordButton) { recordButton.classList.remove('is-recording'); recordButton.textContent = '🎙'; recordButton.disabled = false; }
+    if (voiceDiscarded) { voiceDiscarded = false; voiceChunks = []; return; }
+    if (voiceTooLarge) { voiceChunks = []; inform('Tin nhắn ghi âm tối đa 20 MB.'); return; }
+    const blob = new Blob(voiceChunks,{type:recorder?.mimeType || 'audio/webm'});
+    voiceChunks = [];
+    if (blob.size) setChatAttachment({kind:'audio',blob,name:'tin-nhan-thoai'});
+  };
+  voiceRecorder.start(250);
+  button.classList.add('is-recording');
+  button.textContent = '■';
+  inform('Đang ghi âm. Chạm nút micro để kết thúc.');
+}
+async function sendChatMessage(form) {
+  const text = form.elements.namedItem('body').value.trim();
+  if (!text && !chatAttachment) throw new Error('Nhập tin nhắn, chọn ảnh hoặc ghi âm.');
+  const payload = new FormData();
+  payload.set('to',peer);
+  payload.set('body',text);
+  if (chatAttachment) payload.append('media',chatAttachment.blob,chatAttachment.name || 'tin-nhan-thoai');
+  const response = await fetch('/api/message',{method:'POST',headers:{Authorization:'Bearer '+(token || '')},body:payload});
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error),{status:response.status});
+  form.reset();
+  clearChatAttachment();
 }
 function hideMessageNotice() {
   clearTimeout(messageNoticeTimer);
@@ -187,7 +341,8 @@ function postCard(post,detail = false) {
     Object.entries(postReactions).map(([kind,[emoji,label]]) => '<button data-action="react" data-id="'+post.id+
       '" data-kind="'+kind+'" aria-label="'+label+'" title="'+label+'">'+emoji+'</button>').join('')+'</div>' : '';
   return '<article class="card post-card"><div class="row"><button class="profile-link" data-action="view-profile" data-id="'+escape(post.author)+'">'+
-    avatar(post.name,person(post.author))+'<strong>'+escape(post.name)+'</strong></button><small>'+time(post.at)+'</small></div>'+
+    avatar(post.name,person(post.author))+'<strong>'+escape(post.name)+'</strong></button><small class="post-meta" title="'+time(post.at)+'"><span>'+relativeTime(post.at)+'</span>'+
+    (post.location?'<span class="post-location" title="Vị trí ước tính theo địa chỉ IP">· '+escape(post.location)+'</span>':'')+'</small></div>'+
     preview+reactionSummary(post)+'<div class="post-actions"><div class="reaction-action">'+picker+
     '<button class="post-action" data-action="like" data-id="'+post.id+'" data-liked="'+Boolean(selected)+'" aria-pressed="'+Boolean(selected)+'">'+
     '<span aria-hidden="true">'+(selected?selected[0]:'♡')+'</span> '+(selected?selected[1]:'Thích')+'</button>'+
@@ -239,7 +394,7 @@ function render() {
   } else if (page === 'chat') {
     const selected = person(peer);
     main.innerHTML = '<div class="messenger"><section class="inbox-panel"><h1>Tin nhắn</h1><div class="people" aria-label="Chọn người để nhắn"></div></section>'+
-      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><button class="call-button" data-action="dial">Gọi thoại</button></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000" required><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
+      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><button class="call-button" data-action="dial">Gọi thoại</button></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div id="chat-attachment-preview" class="chat-attachment-preview" hidden></div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><button type="button" class="chat-tool" data-action="choose-chat-image" aria-label="Gửi ảnh" title="Gửi ảnh">▧</button><input id="chat-media-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden><button type="button" class="chat-tool record-button" data-action="record-audio" aria-label="Ghi âm tin nhắn" title="Ghi âm">🎙</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000"><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
   } else if (page === 'nearby') {
     main.innerHTML = '<h1>Quanh đây</h1><section class="card" id="nearby"></section>';
     void loadNearby();
@@ -296,15 +451,18 @@ function update() {
     if (selected) {
       const button = main.querySelector('#conversation-profile');
       if (button) button.dataset.id = selected.id;
-      patch('#conversation-profile',avatar(selected.name,selected)+'<span><strong>'+escape(selected.name)+'</strong><small>'+
-        (selected.active?'Đang hoạt động':'Ngoại tuyến')+'</small></span>');
+      patch('#conversation-profile',avatar(selected.name,selected)+'<span><strong>'+escape(selected.name)+'</strong>'+activityText(selected)+'</span>');
     }
     patch('#typing-status',state.typing ? 'Đang soạn tin…' : '');
     patch('.chatlog',state.messages.map(message => {
       const mine = message.sender === state.me.id;
-      return '<p class="bubble '+(mine?'mine':'')+'" title="'+time(message.at)+'">'+escape(message.body)+
-        (mine?'<small class="receipt">'+(receipts[message.receipt] || receipts.sent)+'</small>':'')+'</p>';
+      const attachment = message.mediaKind === 'image' ? '<img class="chat-image" data-media-version="'+escape(message.media)+'" alt="Ảnh trong tin nhắn" loading="lazy">' :
+        message.mediaKind === 'audio' ? '<audio class="chat-audio" controls preload="none" data-media-version="'+escape(message.media)+'"></audio>' : '';
+      const messageText = message.media ? (message.body==='Đã gửi ảnh' || message.body==='Tin nhắn thoại' ? '' : escape(message.body)) : escape(message.body);
+      return '<div class="bubble '+(mine?'mine':'')+'" title="'+time(message.at)+'">'+messageText+attachment+
+        (mine?'<small class="receipt">'+(receipts[message.receipt] || receipts.sent)+'</small>':'')+'</div>';
     }).join('') || '<p class="muted">Chưa có tin nhắn.</p>');
+    observeChatMedia();
   }
 }
 async function refresh() {
@@ -922,6 +1080,14 @@ document.addEventListener('change',async event => {
     finally { input.disabled = false; input.value = ''; }
     return;
   }
+  if (input.id === 'chat-media-input') {
+    const file = input.files[0];
+    if (!file) return;
+    if (file.size>audioRecordLimit) { input.value = ''; inform('Ảnh gửi trong tin nhắn tối đa 20 MB.'); return; }
+    if (!new Set(['image/jpeg','image/png','image/webp','image/gif']).has(file.type)) { input.value = ''; inform('Chọn ảnh JPG, PNG, WebP hoặc GIF.'); return; }
+    setChatAttachment({kind:'image',blob:file,name:file.name});
+    return;
+  }
   if (input.name === 'media') {
     if (input.files[0]?.size > 20*1024*1024) {
       input.value = '';
@@ -933,6 +1099,7 @@ document.addEventListener('change',async event => {
 });
 function showProfile(id = '') {
   if (id && !person(id)) return;
+  if (page==='chat') { clearChatMediaCache(); discardChatDraft(); }
   if (reactorsDialog.open) reactorsDialog.close();
   if (followersDialog.open) followersDialog.close();
   profilePeer = id === state.me.id ? '' : id;
@@ -982,6 +1149,8 @@ function openConversation(id) {
   if (!person(id) || id === state.me.id) return;
   if (messageNotice.querySelector('[data-action="open-notice"]').dataset.id === id) hideMessageNotice();
   if (page === 'chat' && peer === id) return;
+  clearChatMediaCache();
+  discardChatDraft();
   peer = id;
   lastTyping = 0;
   state.typing = false;
@@ -997,9 +1166,11 @@ nav.addEventListener('click',event => {
   if (next === 'profile') {
     if (page !== 'profile' || profilePeer) showProfile();
   } else if (next === 'chat' && page === 'chat' && peer) closeConversation();
-  else if (next && next !== page) { clearPostRoute(); page = next; render(); void refresh(); }
+  else if (next && next !== page) { clearChatMediaCache(); discardChatDraft(); clearPostRoute(); page = next; render(); void refresh(); }
 });
 function closeConversation() {
+  clearChatMediaCache();
+  discardChatDraft();
   peer = '';
   markedRead = 0;
   state.messages = [];
@@ -1016,6 +1187,9 @@ document.addEventListener('click',async event => {
           settingsDialog.showModal();
         }
         break;
+      case 'choose-chat-image': main.querySelector('#chat-media-input')?.click(); break;
+      case 'record-audio': await toggleVoiceRecording(button); break;
+      case 'clear-chat-attachment': clearChatAttachment(); break;
       case 'my-profile': if (page !== 'profile' || profilePeer) showProfile(); break;
       case 'view-profile': showProfile(button.dataset.id); break;
       case 'follow': await changeFollow(button); break;
@@ -1042,7 +1216,7 @@ document.addEventListener('click',async event => {
         break;
       }
       case 'emoji': {
-        const input = main.querySelector('.chat-form input, #post-body');
+        const input = main.querySelector('.chat-form input[name="body"], #post-body');
         const emoji = button.textContent;
         if (input.value.length - (input.selectionEnd-input.selectionStart) + emoji.length <= input.maxLength) {
           input.setRangeText(emoji,input.selectionStart,input.selectionEnd,'end');
@@ -1118,13 +1292,13 @@ main.addEventListener('submit',async event => {
       form.reset();
       if (form.isConnected) updateAttachment();
     } else {
-      if (action === 'message') input.to = peer;
       if (action === 'comment') {
         input.id = openPost;
         if (replyTo) input.replyTo = replyTo;
       }
-      await api(action,input);
-      if (action !== 'profile') form.reset();
+      if (action === 'message') await sendChatMessage(form);
+      else await api(action,input);
+      if (action !== 'profile' && action !== 'message') form.reset();
       if (action === 'comment' && form.isConnected) setReply();
     }
     await refresh();
@@ -1187,7 +1361,7 @@ photoEditorForm.addEventListener('submit',async event => {
   } finally { button.disabled = !photoSource; }
 });
 main.addEventListener('input',event => {
-  if (!event.target.matches('.chat-form input') || !peer) return;
+  if (!event.target.matches('.chat-form input[name="body"]') || !peer) return;
   prepareSound();
   const now = Date.now();
   if (now-lastTick >= 90) {

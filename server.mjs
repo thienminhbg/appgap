@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { isIP } from 'node:net';
 
 const db = new DatabaseSync(process.env.DATABASE_PATH || 'social.sqlite');
 db.exec(`
@@ -12,7 +13,10 @@ db.exec(`
     block_calls INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
-  CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, author TEXT, body TEXT, at INTEGER);
+  CREATE TABLE IF NOT EXISTS message_media (
+    message_id INTEGER PRIMARY KEY, version TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, author TEXT, body TEXT, at INTEGER, location TEXT);
   CREATE TABLE IF NOT EXISTS likes (post INTEGER, author TEXT, kind TEXT NOT NULL DEFAULT 'like', PRIMARY KEY (post,author));
   CREATE TABLE IF NOT EXISTS follows (
     profile TEXT NOT NULL, follower TEXT NOT NULL,
@@ -41,6 +45,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
 `);
 const commentColumns = new Set(db.prepare('PRAGMA table_info(comments)').all().map(column => column.name));
+if (!db.prepare('PRAGMA table_info(posts)').all().some(column => column.name==='location')) {
+  db.exec('ALTER TABLE posts ADD COLUMN location TEXT');
+}
 if (!commentColumns.has('parent')) db.exec('ALTER TABLE comments ADD COLUMN parent INTEGER');
 if (!commentColumns.has('thread')) db.exec('ALTER TABLE comments ADD COLUMN thread INTEGER');
 if (!db.prepare('PRAGMA table_info(likes)').all().some(column => column.name==='kind')) {
@@ -57,6 +64,7 @@ if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDEN
   });
 }
 const profileFields = `profiles.id,name,bio,
+  (SELECT at FROM profile_activity WHERE profile=profiles.id) AS lastActive,
   (SELECT version FROM profile_photos WHERE profile=profiles.id AND kind='avatar') AS avatar,
   (SELECT version FROM profile_photos WHERE profile=profiles.id AND kind='cover') AS cover`;
 const profiles = db.prepare(`SELECT ${profileFields},COALESCE(profile_activity.at>=?,0) AS active
@@ -112,6 +120,29 @@ function formatPost(post) {
     reactionCounts:JSON.parse(post.reactionCounts),reactorsPreview:JSON.parse(post.reactorsPreview)};
 }
 const postImage = db.prepare('SELECT mime,data FROM post_media WHERE version=?');
+const messageMedia = db.prepare(`SELECT mm.mime,mm.data FROM message_media mm JOIN messages m ON m.id=mm.message_id
+  WHERE mm.version=? AND (m.sender=? OR m.recipient=?)`);
+const ipRegionCache = new Map();
+async function regionFromIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  const raw = (typeof forwarded === 'string' ? forwarded.split(',')[0] : '').trim() || req.socket.remoteAddress || '';
+  const ip = raw.replace(/^::ffff:/,'');
+  if (!isIP(ip) || ip==='127.0.0.1' || ip==='::1' || /^(fc|fd|fe80)/i.test(ip) || ip.startsWith('10.') ||
+      ip.startsWith('192.168.') || ip.startsWith('169.254.') || /^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return null;
+  const cached = ipRegionCache.get(ip);
+  if (cached && cached.until>Date.now()) return cached.region;
+  try {
+    const response = await fetch('https://ipwho.is/'+encodeURIComponent(ip),{signal:AbortSignal.timeout(2500)});
+    if (!response.ok) return null;
+    const result = await response.json();
+    const region = result.success ? (result.country_code==='VN' ? result.region : result.country) : null;
+    if (region) {
+      if (ipRegionCache.size>1000) ipRegionCache.clear();
+      ipRegionCache.set(ip,{region,until:Date.now()+6*60*60*1000});
+    }
+    return region || null;
+  } catch { return null; }
+}
 const postComments = db.prepare(`WITH recent AS (
     SELECT id,thread FROM comments WHERE post=? ORDER BY id DESC LIMIT 100
   ), display AS (
@@ -183,6 +214,20 @@ function sendImage(res,mime,data) {
   });
   return res.end(data);
 }
+function sendMessageMedia(res,mime,data,range) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range || '');
+  if (!match || !data.length) return sendImage(res,mime,data);
+  let start = match[1] ? Number(match[1]) : Math.max(0,data.length-Number(match[2] || 0));
+  let end = match[2] && match[1] ? Math.min(Number(match[2]),data.length-1) : data.length-1;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start>end || start>=data.length) {
+    res.writeHead(416,{'Content-Range':'bytes */'+data.length});
+    return res.end();
+  }
+  const chunk = data.subarray(start,end+1);
+  res.writeHead(206,{'Content-Type':mime,'X-Content-Type-Options':'nosniff','Cache-Control':'private, max-age=3600',
+    'Accept-Ranges':'bytes','Content-Range':'bytes '+start+'-'+end+'/'+data.length,'Content-Length':chunk.length});
+  return res.end(chunk);
+}
 
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -218,6 +263,12 @@ createServer(async (req, res) => {
     const me = userForToken.get(req.headers.authorization?.replace(/^Bearer /,'') || '');
     if (!me) return json(res,401,{error:'Phiên đăng nhập đã hết.'});
     const now = Date.now();
+    const messageFile = get && /^\/api\/message-media\/([a-f0-9-]{36})$/.exec(path);
+    if (messageFile) {
+      const file = messageMedia.get(messageFile[1],me.id,me.id);
+      if (!file) return json(res,404,{error:'Không tìm thấy tệp.'});
+      return sendMessageMedia(res,file.mime,file.data,req.headers.range);
+    }
     if (get && path === '/api/nearby') {
       const location = nearbyLocation.get(me.id,now);
       if (!location) return json(res,200,{enabled:false,people:[]});
@@ -295,7 +346,10 @@ createServer(async (req, res) => {
           LEFT JOIN delivery_positions ON delivery_positions.recipient=? AND delivery_positions.peer=activity.peer
         )
         SELECT peer,body,unread,latestIncoming,delivered FROM ranked WHERE position=1 ORDER BY id DESC`).all(me.id,me.id,me.id,me.id),
-        messages:db.prepare(`SELECT recent.*, CASE
+        messages:db.prepare(`SELECT recent.*,
+          (SELECT version FROM message_media WHERE message_id=recent.id) AS media,
+          (SELECT kind FROM message_media WHERE message_id=recent.id) AS mediaKind,
+          CASE
           WHEN recent.id<=read_positions.message THEN 'seen'
           WHEN recent.id<=delivery_positions.message THEN 'delivered'
           ELSE 'sent'
@@ -340,9 +394,11 @@ createServer(async (req, res) => {
         content = clean((await readBody(req)).body,1000);
       }
       if (!content && !attachment) return json(res,400,{error:'Thêm nội dung, ảnh hoặc GIF để đăng.'});
+      const location = await regionFromIp(req);
       db.exec('BEGIN');
       try {
-        const {lastInsertRowid} = db.prepare('INSERT INTO posts (author,body,at) VALUES (?,?,?)').run(me.id,content,now);
+        const {lastInsertRowid} = db.prepare('INSERT INTO posts (author,body,at,location) VALUES (?,?,?,?)')
+          .run(me.id,content,now,location);
         if (attachment) db.prepare('INSERT INTO post_media VALUES (?,?,?,?)')
           .run(lastInsertRowid,randomUUID(),attachment.mime,attachment.data);
         db.exec('COMMIT');
@@ -352,7 +408,32 @@ createServer(async (req, res) => {
         throw error;
       }
     }
-    const body = await readBody(req);
+    let messageAttachment = null;
+    let body;
+    if (path === '/api/message' && (req.headers['content-type'] || '').startsWith('multipart/form-data;')) {
+      const limit = 20*1024*1024;
+      const contentType = req.headers['content-type'];
+      const bytes = await readBytes(req,limit+64*1024);
+      if (!bytes) {
+        req.resume();
+        return json(res,413,{error:'Tệp đính kèm tối đa 20 MB.'});
+      }
+      let fields;
+      try { fields = await new Response(bytes,{headers:{'Content-Type':contentType}}).formData(); }
+      catch { return json(res,400,{error:'Không đọc được tệp đính kèm.'}); }
+      body = {to:fields.get('to'),body:fields.get('body')};
+      const file = fields.get('media');
+      if (file instanceof File && file.size>0) {
+        if (file.size>limit) return json(res,413,{error:'Tệp đính kèm tối đa 20 MB.'});
+        const data = Buffer.from(await file.arrayBuffer());
+        const imageType = imageMime(data);
+        const declaredType = String(file.type || '').split(';')[0].toLowerCase();
+        const audioTypes = new Set(['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav']);
+        if (imageType) messageAttachment = {kind:'image',mime:imageType,data};
+        else if (audioTypes.has(declaredType)) messageAttachment = {kind:'audio',mime:declaredType,data};
+        else return json(res,400,{error:'Chỉ hỗ trợ ảnh hoặc tin nhắn thoại.'});
+      }
+    } else body = await readBody(req);
     if (path === '/api/settings') {
       const fields = ['messageSound','callSound','messageNotifications','blockMessages','blockCalls'];
       if (fields.some(field => typeof body[field] !== 'boolean')) return json(res,400,{error:'Cài đặt không hợp lệ.'});
@@ -374,11 +455,22 @@ createServer(async (req, res) => {
       return json(res,200,{stats:getProfileStats(body.profile,me.id)});
     } else if (path === '/api/message') {
       const content = clean(body.body,2000);
-      if (!content) return json(res,400,{error:'Nhập nội dung.'});
+      if (!content && !messageAttachment) return json(res,400,{error:'Nhập tin nhắn hoặc chọn ảnh, ghi âm.'});
       if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to)) return json(res,400,{error:'Người nhận không hợp lệ.'});
       ensureSettings.run(body.to);
       if (getSettings.get(body.to).blockMessages) return json(res,403,{error:'Người này đang chặn tin nhắn.'});
-      db.prepare('INSERT INTO messages (sender,recipient,body,at) VALUES (?,?,?,?)').run(me.id,body.to,content,now);
+      db.exec('BEGIN');
+      try {
+        const fallback = messageAttachment?.kind === 'image' ? 'Đã gửi ảnh' : messageAttachment ? 'Tin nhắn thoại' : '';
+        const {lastInsertRowid} = db.prepare('INSERT INTO messages (sender,recipient,body,at) VALUES (?,?,?,?)')
+          .run(me.id,body.to,content || fallback,now);
+        if (messageAttachment) db.prepare('INSERT INTO message_media VALUES (?,?,?,?,?)')
+          .run(lastInsertRowid,randomUUID(),messageAttachment.kind,messageAttachment.mime,messageAttachment.data);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
       clearTyping.run(me.id,body.to);
     } else if (path === '/api/nearby') {
       if (body.enabled === false) {
