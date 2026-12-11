@@ -441,7 +441,7 @@ function updateMessageNotice(inbox) {
   if (nativeIncoming === undefined) nativeIncoming = newest;
   if (preferences.messageNotifications && newest > nativeIncoming && notificationPort && inbox.some(thread => thread.latestIncoming > nativeIncoming && thread.unread)) {
     const newestMessage = inbox.find(thread => thread.latestIncoming > nativeIncoming && thread.unread);
-    notificationPort.postMessage(JSON.stringify({type:'new-message',sound:preferences.messageSound,preview:preferences.messagePreview,text:newestMessage?.body || 'Bạn có tin nhắn mới'}));
+    notificationPort.postMessage(JSON.stringify({type:'new-message',id:newestMessage?.latestIncoming || newest,sound:preferences.messageSound,preview:preferences.messagePreview,text:newestMessage?.body || 'Bạn có tin nhắn mới'}));
   }
   nativeIncoming = newest;
   if (!preferences.messageNotifications) { latestIncoming = newest; return; }
@@ -750,7 +750,7 @@ async function hangUp(notify = true) {
   const current = call || pending;
   if (!current) return;
   const rejecting = Boolean(pending && current === pending);
-  window.GapCallAudio?.setCallAudio(false,false);
+  window.GapCallAudio?.setCallAudio(false,false,false);
   notificationPort?.postMessage('call-ended');
   stopIncomingCallSound();
   playCallTone('ended');
@@ -799,7 +799,7 @@ async function begin(target,answering) {
   call = target;
   target.outgoing = !answering;
   target.speakerOn = false;
-  window.GapCallAudio?.setCallAudio(true,false);
+  window.GapCallAudio?.setCallAudio(true,false,false);
   target.status = 'Đang mở mic…';
   target.timer = setTimeout(() => { if (call === target) { void hangUp(); inform('Không thiết lập được cuộc gọi trong thời gian chờ.'); } },45000);
   showCall();
@@ -808,7 +808,7 @@ async function begin(target,answering) {
     if (!stream) return;
     if (call !== target) { stream.getTracks().forEach(track => track.stop()); return; }
     target.stream = stream;
-    window.GapCallAudio?.setCallAudio(true,target.speakerOn);
+    window.GapCallAudio?.setCallAudio(true,target.speakerOn,false);
     const pc = new RTCPeerConnection({iceServers:state.iceServers});
     target.pc = pc;
     for (const track of stream.getTracks()) pc.addTrack(track,stream);
@@ -824,11 +824,11 @@ async function begin(target,answering) {
     pc.onconnectionstatechange = () => {
       if (call !== target) return;
       if (pc.connectionState === 'connected') {
-        window.GapCallAudio?.setCallAudio(true,target.speakerOn);
+        target.connectedAt = Date.now();
+        window.GapCallAudio?.setCallAudio(true,target.speakerOn,true);
         stopCallTone();
         clearTimeout(target.timer);
         target.status = 'Đang gọi';
-        target.connectedAt = Date.now();
         showCall();
         clearInterval(callClock);
         callClock = setInterval(() => { if (call === target) showCall(); },1000);
@@ -1546,7 +1546,7 @@ document.addEventListener('click',async event => {
       case 'speaker': {
         if (!call) break;
         call.speakerOn = !call.speakerOn;
-        window.GapCallAudio?.setCallAudio(true,call.speakerOn);
+        window.GapCallAudio?.setCallAudio(true,call.speakerOn,Boolean(call.connectedAt));
         showCall();
         break;
       }

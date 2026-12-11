@@ -5,4 +5,5 @@
 *.jks
 *.keystore
 *.apk
+.build/
 Gap-local.zip

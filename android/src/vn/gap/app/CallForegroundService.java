@@ -30,10 +30,10 @@ import java.util.concurrent.TimeUnit;
 public final class CallForegroundService extends Service {
     private static final String PREFS = "gap-background-session";
     private static final String CHANNEL = "gap-background-connection";
-    private static final String CALL_CHANNEL = "gap-messages-call-v3-sound";
-    private static final String CALL_SILENT_CHANNEL = "gap-messages-call-v3-silent";
-    private static final String MESSAGE_CHANNEL = "gap-messages-message-v3-sound";
-    private static final String MESSAGE_SILENT_CHANNEL = "gap-messages-message-v3-silent";
+    private static final String CALL_CHANNEL = "gap-messages-call-v4-sound";
+    private static final String CALL_SILENT_CHANNEL = "gap-messages-call-v4-silent";
+    private static final String MESSAGE_CHANNEL = "gap-messages-message-v4-sound";
+    private static final String MESSAGE_SILENT_CHANNEL = "gap-messages-message-v4-silent";
     private static final int FOREGROUND_ID = 7;
     private static final int CALL_ID = 2;
     private static final int MESSAGE_ID = 1;
@@ -233,6 +233,11 @@ public final class CallForegroundService extends Service {
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null || (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled())) return;
+        SharedPreferences p = prefs(context);
+        String previousCallId = p.getString("notified-call-id", "");
+        if (!callId.isEmpty() && callId.equals(previousCallId)) return;
+        manager.cancel(CALL_ID);
+        p.edit().putString("notified-call-id",callId).apply();
         savePendingCall(context,row);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(context,withSound?CALL_CHANNEL:CALL_SILENT_CHANNEL) : new Notification.Builder(context);
@@ -241,7 +246,7 @@ public final class CallForegroundService extends Service {
         PendingIntent decline = callIntent(context,"decline",callId,peer,202);
         builder.setSmallIcon(R.drawable.message_notification).setContentTitle(name).setContentText("Cuộc gọi đến")
             .setCategory(Notification.CATEGORY_CALL).setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).setOngoing(true)
+            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(false).setOngoing(true)
             .setPriority(Notification.PRIORITY_MAX);
         if (!withSound && Build.VERSION.SDK_INT < 26) builder.setSound(null);
         if (Build.VERSION.SDK_INT >= 31) {
@@ -254,15 +259,22 @@ public final class CallForegroundService extends Service {
         manager.notify(CALL_ID,builder.build());
     }
 
-    private void clearCallNotification(String callId) {
-        SharedPreferences p = prefs(this);
+    public static void clearCallNotification(Context context, String callId) {
+        SharedPreferences p = prefs(context);
+        String activeCallId = p.getString("notified-call-id", "");
+        if (!callId.isEmpty() && !activeCallId.isEmpty() && !callId.equals(activeCallId)) return;
         String pending = p.getString("pending-call",null);
         if (pending!=null) {
             try { if (callId.isEmpty() || callId.equals(new JSONObject(new JSONObject(pending).optString("body","{}")).optString("callId"))) p.edit().remove("pending-call").apply(); }
             catch (Exception ignored) { p.edit().remove("pending-call").apply(); }
         }
-        NotificationManager manager = getSystemService(NotificationManager.class);
+        p.edit().remove("notified-call-id").apply();
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager!=null) manager.cancel(CALL_ID);
+    }
+
+    private void clearCallNotification(String callId) {
+        clearCallNotification(this,callId);
     }
 
     private void processMessages(JSONArray messages) throws Exception {
@@ -277,21 +289,34 @@ public final class CallForegroundService extends Service {
         }
         if (latest!=null && !p.getBoolean("visible",true) && p.getBoolean("message-notifications",true)) {
             String text = p.getBoolean("message-preview",true)?latest.optString("body","Bạn có tin nhắn mới"):"Bạn có tin nhắn mới";
-            showMessage(text);
+            showMessage(text,latest.optLong("id",0),p.getBoolean("message-sound",true));
         }
         if (newest>cursor) p.edit().putLong("message-cursor",newest).apply();
     }
 
-    private void showMessage(String text) {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
+    public static void showMessageNotification(Context context, String text, long messageId, boolean withSound) {
+        showMessageNotificationInternal(context,text,messageId,withSound);
+    }
+
+    private void showMessage(String text, long messageId, boolean withSound) {
+        showMessageNotificationInternal(this,text,messageId,withSound);
+    }
+
+    private static void showMessageNotificationInternal(Context context, String text, long messageId, boolean withSound) {
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null || (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled())) return;
-        PendingIntent open = callIntent(this,"show","","",100);
+        SharedPreferences p = prefs(context);
+        if (messageId > 0 && messageId <= p.getLong("notified-message-id",0)) return;
+        manager.cancel(MESSAGE_ID);
+        if (messageId > 0) p.edit().putLong("notified-message-id",messageId).apply();
+        PendingIntent open = callIntent(context,"show","","",100);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-            ? new Notification.Builder(this,prefs(this).getBoolean("message-sound",true)?MESSAGE_CHANNEL:MESSAGE_SILENT_CHANNEL) : new Notification.Builder(this);
+            ? new Notification.Builder(context,withSound?MESSAGE_CHANNEL:MESSAGE_SILENT_CHANNEL) : new Notification.Builder(context);
+        if (Build.VERSION.SDK_INT < 26 && withSound) builder.setSound(Uri.parse("android.resource://"+context.getPackageName()+"/"+R.raw.new_message));
         manager.notify(MESSAGE_ID,builder.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
             .setContentText(text).setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).setPriority(Notification.PRIORITY_HIGH).build());
+            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(false).setPriority(Notification.PRIORITY_HIGH).build());
     }
 
     @Override public void onDestroy() {

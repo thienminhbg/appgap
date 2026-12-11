@@ -229,7 +229,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String consumePendingCall() { return CallForegroundService.consumePendingCall(MainActivity.this); }
         @JavascriptInterface public boolean hasNotificationSession() { return CallForegroundService.hasSession(MainActivity.this); }
 
-        @JavascriptInterface public void setCallAudio(boolean active, boolean speaker) {
+        @JavascriptInterface public void setCallAudio(boolean active, boolean speaker, boolean useProximity) {
             runOnUiThread(() -> {
                 AudioManager audio = getSystemService(AudioManager.class);
                 if (audio == null) return;
@@ -240,7 +240,7 @@ public final class MainActivity extends Activity {
                     audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
                     routeCallAudio(audio,speaker);
                     PowerManager power = getSystemService(PowerManager.class);
-                    if (speaker) {
+                    if (speaker || !useProximity) {
                         if (proximityWakeLock != null && proximityWakeLock.isHeld()) proximityWakeLock.release();
                     } else if (power != null && (proximityWakeLock == null || !proximityWakeLock.isHeld())) {
                         proximityWakeLock = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,getPackageName()+":call");
@@ -291,8 +291,7 @@ public final class MainActivity extends Activity {
                 String data = message.getData();
                 if (port != notificationPort) return;
                 if ("call-ended".equals(data)) {
-                    NotificationManager manager = getSystemService(NotificationManager.class);
-                    if (manager != null) manager.cancel(2);
+                    CallForegroundService.clearCallNotification(MainActivity.this,"");
                 } else if (!resumed && data.startsWith("incoming-call")) {
                     showMessageNotification(true,!data.endsWith("-silent"),"Cuộc gọi đến","Người dùng Gặp");
                 } else if (!resumed && data.startsWith("{")) {
@@ -310,7 +309,8 @@ public final class MainActivity extends Activity {
                         } else if ("new-message".equals(payload.optString("type"))) {
                             boolean preview = payload.optBoolean("preview",true);
                             String text = preview ? payload.optString("text","Bạn có tin nhắn mới") : "Bạn có tin nhắn mới";
-                            showMessageNotification(false,payload.optBoolean("sound",true),text,"Gặp");
+                            CallForegroundService.showMessageNotification(MainActivity.this,text,
+                                payload.optLong("id",0),payload.optBoolean("sound",true));
                         }
                     } catch (org.json.JSONException ignored) { }
                 }
@@ -343,7 +343,7 @@ public final class MainActivity extends Activity {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this,0,inbox,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         notification.setCategory(incomingCall?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true);
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(false);
         if (incomingCall && Build.VERSION.SDK_INT < 26) notification.setPriority(Notification.PRIORITY_HIGH);
         manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle(title)
             .setContentText(content).setContentIntent(open).setAutoCancel(true).build());
