@@ -54,7 +54,7 @@ if (!db.prepare('PRAGMA table_info(likes)').all().some(column => column.name==='
   db.exec("ALTER TABLE likes ADD COLUMN kind TEXT NOT NULL DEFAULT 'like'");
 }
 const reactionKinds = new Set(['like','love','laugh','wow','sad','angry']);
-const assets = new Map([['/', ['index.html', 'text/html']], ['/style.css', ['style.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']], ['/welcome.webp', ['welcome.webp', 'image/webp']]]);
+const assets = new Map([['/', ['index.html', 'text/html']], ['/style.css', ['style.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']], ['/welcome.webp', ['welcome.webp', 'image/webp']], ['/call-ringtone.mp3', ['call-ringtone.mp3', 'audio/mpeg']], ['/new-message.mp3', ['new-message.mp3', 'audio/mpeg']]]);
 const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
 if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
   iceServers.push({
@@ -553,4 +553,3 @@ createServer(async (req, res) => {
     else res.end();
   }
 }).listen(Number(process.env.PORT || 3000),'0.0.0.0');
-

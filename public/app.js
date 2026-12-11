@@ -20,6 +20,11 @@ const reactorFilter = document.querySelector('#reaction-filter');
 const settingsDialog = document.querySelector('#settings-dialog');
 const settingsTrigger = document.querySelector('#settings-trigger');
 const audioRecordLimit = 20*1024*1024;
+const incomingCallAudio = new Audio('/call-ringtone.mp3?v=2');
+const newMessageAudio = new Audio('/new-message.mp3?v=2');
+incomingCallAudio.loop = true;
+incomingCallAudio.preload = 'auto';
+newMessageAudio.preload = 'auto';
 let token = localStorage.getItem('gap-token');
 function postFromUrl() {
   const id = Number(new URLSearchParams(location.search).get('post'));
@@ -92,6 +97,20 @@ function playSound(notes) {
     oscillator.start(start+offset);
     oscillator.stop(start+offset+duration);
   }
+}
+function playIncomingCallSound() {
+  if (!preferences.callSound || !visible()) return;
+  incomingCallAudio.currentTime = 0;
+  incomingCallAudio.play().catch(() => {});
+}
+function stopIncomingCallSound() {
+  incomingCallAudio.pause();
+  incomingCallAudio.currentTime = 0;
+}
+function playNewMessageSound() {
+  if (!preferences.messageSound) return;
+  newMessageAudio.currentTime = 0;
+  newMessageAudio.play().catch(() => {});
 }
 function inform(message) {
   notice.textContent = message;
@@ -266,7 +285,7 @@ function updateMessageNotice(inbox) {
   nativeIncoming = newest;
   if (!preferences.messageNotifications) { latestIncoming = newest; return; }
   if (!visible()) return;
-  if (newest > latestIncoming) playSound([[660,0,.16,.09],[880,.1,.23,.07]]);
+  if (newest > latestIncoming) playNewMessageSound();
   let incoming;
   for (const thread of inbox) {
     if (thread.latestIncoming > latestIncoming && thread.unread && !viewingConversation(thread.peer) &&
@@ -551,6 +570,7 @@ function showCall() {
 async function hangUp(notify = true) {
   const current = call || pending;
   if (!current) return;
+  stopIncomingCallSound();
   call = pending = null;
   clearInterval(callClock);
   callClock = null;
@@ -589,6 +609,7 @@ function callError(error) {
 }
 async function begin(target,answering) {
   if (call) return;
+  stopIncomingCallSound();
   pending = null;
   clearTimeout(target.timer);
   call = target;
@@ -653,7 +674,7 @@ async function receive(row) {
   const active = call || pending;
   if (kind === 'offer') {
     if (active) return signal({peer:row.sender,id:callId},'end');
-    if (preferences.callSound) playSound([[520,0,.3,.1],[660,.38,.3,.1],[520,.76,.3,.1]]);
+    playIncomingCallSound();
     if (notificationPort && !visible()) notificationPort.postMessage(preferences.callSound?'incoming-call':'incoming-call-silent');
     const target = {id:callId,peer:row.sender,offer:data,candidates:earlyCandidates.get(key) || []};
     earlyCandidates.delete(key);
@@ -1379,4 +1400,3 @@ if (token) void refresh();
 else render();
 document.addEventListener('visibilitychange',() => { if (visible()) void refresh(); });
 setInterval(refresh,1200);
-

@@ -237,11 +237,13 @@ public final class MainActivity extends Activity {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager == null || (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled())) return;
-        Uri sound = Uri.parse("android.resource://"+getPackageName()+"/"+R.raw.gap_message);
+        Uri sound = Uri.parse("android.resource://"+getPackageName()+"/"+
+            (incomingCall ? R.raw.call_ringtone : R.raw.new_message));
         Notification.Builder notification;
         if (Build.VERSION.SDK_INT >= 26) {
-            String channelId = MESSAGE_CHANNEL+(withSound?"-sound":"-silent")+(incomingCall?"-call":"");
-            NotificationChannel channel = new NotificationChannel(channelId,incomingCall?"Cuộc gọi Gặp":"Tin nhắn Gặp",NotificationManager.IMPORTANCE_DEFAULT);
+            String channelId = MESSAGE_CHANNEL+(incomingCall?"-call-v2":"-message-v2")+(withSound?"-sound":"-silent");
+            NotificationChannel channel = new NotificationChannel(channelId,incomingCall?"Cuộc gọi Gặp":"Tin nhắn Gặp",
+                incomingCall?NotificationManager.IMPORTANCE_HIGH:NotificationManager.IMPORTANCE_DEFAULT);
             if (withSound) channel.setSound(sound,new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
             else channel.setSound(null,null);
             manager.createNotificationChannel(channel);
@@ -253,6 +255,8 @@ public final class MainActivity extends Activity {
         Intent inbox = new Intent(this,MainActivity.class).setAction(OPEN_INBOX)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this,0,inbox,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        notification.setCategory(incomingCall?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setFullScreenIntent(open,incomingCall);
         manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
             .setContentText(incomingCall ? "Bạn có cuộc gọi đến" : "Bạn có tin nhắn mới").setContentIntent(open).setAutoCancel(true).build());
     }
@@ -404,4 +408,3 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 }
-
