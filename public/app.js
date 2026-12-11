@@ -31,6 +31,7 @@ let markedRead = 0, replyTo, postReturn, attachmentUrl;
 let profilePeer = '', latestIncoming, messageNoticeTimer, deliveryRequest;
 let photoKind = '', photoSource, photoPreviewUrl = '', photoLoad = 0;
 let photoAlignment = {x:.5,y:.5,zoom:1};
+let callClock;
 let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
@@ -361,17 +362,31 @@ function signal(target,kind,data) {
 function showCall() {
   const active = call || pending;
   callPanel.hidden = !active;
+  callPanel.classList.toggle('call-screen',Boolean(call));
   if (!active) return;
   const name = escape(person(active.peer)?.name || 'Bạn mới');
-  const buttons = call
-    ? '<button data-action="mute">'+(call.stream?.getAudioTracks()[0]?.enabled === false ? 'Bật mic' : 'Tắt mic')+'</button> <button class="danger" data-action="hang">Kết thúc</button>'
-    : '<button class="primary" data-action="answer">Nghe máy</button> <button data-action="hang">Từ chối</button>';
-  callPanel.innerHTML = avatar(person(active.peer)?.name || 'Bạn mới')+'<h2>'+name+'</h2><p>'+escape(call?.status || 'Cuộc gọi đến')+'</p><div class="call-actions">'+buttons+'</div>';
+  if (call) {
+    const muted = call.stream?.getAudioTracks()[0]?.enabled === false;
+    const elapsed = call.connectedAt ? Math.floor((Date.now()-call.connectedAt)/1000) : 0;
+    const duration = String(Math.floor(elapsed/60)).padStart(2,'0')+':'+String(elapsed%60).padStart(2,'0');
+    callPanel.innerHTML = '<div class="call-screen-content">'+avatar(person(call.peer)?.name || 'Bạn mới')+
+      '<h1>'+name+'</h1><p class="call-status">'+escape(call.status || 'Đang kết nối…')+'</p>'+
+      '<p class="call-duration">'+(call.connectedAt?duration:'')+'</p><div class="call-screen-actions">'+
+      '<button class="call-control '+(muted?'is-muted':'')+'" data-action="mute" aria-label="'+(muted?'Bật mic':'Tắt mic')+'" title="'+(muted?'Bật mic':'Tắt mic')+'">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4m-4 0h8"/>'+
+      (muted?'<path d="m4 4 16 16"/>':'')+'</svg><span>'+(muted?'Mic tắt':'Mic bật')+'</span></button>'+
+      '<button class="call-control hang-control" data-action="hang" aria-label="Kết thúc cuộc gọi" title="Kết thúc cuộc gọi">'+
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5c5.5-4.5 12.5-4.5 18 0l-2.3 4a1.5 1.5 0 0 1-2 .6l-2.2-1.2a1.5 1.5 0 0 1-.8-1.3v-1.1a14 14 0 0 0-3.4 0v1.1a1.5 1.5 0 0 1-.8 1.3l-2.2 1.2a1.5 1.5 0 0 1-2-.6z"/></svg><span>Kết thúc</span></button></div></div>';
+    return;
+  }
+  callPanel.innerHTML = avatar(person(active.peer)?.name || 'Bạn mới')+'<h2>'+name+'</h2><p>'+escape(active.status || 'Cuộc gọi đến')+'</p><div class="call-actions"><button class="primary" data-action="answer">Nghe máy</button><button data-action="hang">Từ chối</button></div>';
 }
 async function hangUp(notify = true) {
   const current = call || pending;
   if (!current) return;
   call = pending = null;
+  clearInterval(callClock);
+  callClock = null;
   clearTimeout(current.timer);
   current.pc?.close();
   current.stream?.getTracks().forEach(track => track.stop());
@@ -435,7 +450,10 @@ async function begin(target,answering) {
       if (pc.connectionState === 'connected') {
         clearTimeout(target.timer);
         target.status = 'Đang gọi';
+        target.connectedAt = Date.now();
         showCall();
+        clearInterval(callClock);
+        callClock = setInterval(() => { if (call === target) showCall(); },1000);
       }
       if (pc.connectionState === 'failed') { void hangUp(); inform('Không kết nối được âm thanh.'); }
     };
