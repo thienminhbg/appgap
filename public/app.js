@@ -45,7 +45,7 @@ let callClock;
 let chatAttachment = null, chatAttachmentUrl = '', voiceRecorder = null, voiceStream = null, voiceChunks = [], voiceTooLarge = false, voiceDiscarded = false;
 const chatMediaUrls = new Map(), chatMediaPending = new Map();
 let chatMediaObserver = null, chatMediaEpoch = 0;
-let soundContext, lastTick = 0, lastTyping = 0;
+let soundContext, callToneTimer, callToneMode = '', callToneNodes = [], lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
 let soundsEnabled = localStorage.getItem('gap-sounds') !== 'off';
@@ -132,6 +132,56 @@ function playIncomingCallSound() {
 function stopIncomingCallSound() {
   incomingCallAudio.pause();
   incomingCallAudio.currentTime = 0;
+}
+function stopCallTone() {
+  clearTimeout(callToneTimer);
+  callToneTimer = null;
+  callToneMode = '';
+  for (const node of callToneNodes) { try { node.stop(); } catch {} }
+  callToneNodes = [];
+}
+function playCallTone(mode) {
+  stopCallTone();
+  if (!preferences.callSound) return;
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!soundContext && AudioContext) soundContext = new AudioContext();
+  if (!soundContext) return;
+  callToneMode = mode;
+  const patterns = {
+    ringback:{period:5000,notes:[[440,0,1,.045],[480,0,1,.045]]},
+    offline:{period:4200,notes:[[659,0,.3,.035],[784,.38,.3,.035],[880,.78,.48,.035],[784,1.48,.42,.035],[659,2.15,.55,.035]]},
+    ended:{period:850,notes:[[620,0,.13,.05],[490,.18,.16,.05],[360,.4,.25,.05]]}
+  };
+  const pattern = patterns[mode];
+  if (!pattern) return;
+  const schedule = () => {
+    if (callToneMode !== mode || !preferences.callSound) return;
+    const start = soundContext.currentTime;
+    for (const [frequency,offset,duration,volume] of pattern.notes) {
+      const oscillator = soundContext.createOscillator();
+      const gain = soundContext.createGain();
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(volume,start+offset);
+      gain.gain.exponentialRampToValueAtTime(.001,start+offset+duration);
+      oscillator.connect(gain).connect(soundContext.destination);
+      callToneNodes.push(oscillator);
+      oscillator.onended = () => { callToneNodes = callToneNodes.filter(node => node !== oscillator); };
+      oscillator.start(start+offset);
+      oscillator.stop(start+offset+duration);
+    }
+    if (mode !== 'ended') callToneTimer = setTimeout(schedule,pattern.period);
+    else callToneTimer = setTimeout(() => { if (callToneMode === mode) stopCallTone(); },pattern.period);
+  };
+  void soundContext.resume().then(schedule).catch(() => {});
+}
+function updateCallWaitTone() {
+  if (!call?.outgoing || !call.offerSent || call.connectedAt) return;
+  const mode = person(call.peer)?.active ? 'ringback' : 'offline';
+  if (call.waitToneMode === mode) return;
+  call.waitToneMode = mode;
+  call.status = mode === 'ringback' ? 'Đang đổ chuông…' : 'Người nhận ngoại tuyến · đang chờ';
+  playCallTone(mode);
+  showCall();
 }
 function playNewMessageSound() {
   if (!preferences.messageSound) return;
@@ -537,9 +587,11 @@ async function refresh() {
     state = next;
     preferences = {...preferences,...next.settings};
     soundsEnabled = preferences.messageSound;
+    if (!preferences.callSound) { stopIncomingCallSound(); stopCallTone(); }
     for (const input of settingsDialog.querySelectorAll('[data-setting]')) input.checked = Boolean(preferences[input.dataset.setting]);
     if (first) render();
     else update();
+    updateCallWaitTone();
     updateMessageNotice(next.inbox);
     acknowledgeDelivery(next.inbox);
     if (page === 'nearby' && !nearbyBusy && Date.now()-lastNearby>15000) void loadNearby();
@@ -609,6 +661,7 @@ async function hangUp(notify = true) {
   window.GapCallAudio?.setCallAudio(false,false);
   notificationPort?.postMessage('call-ended');
   stopIncomingCallSound();
+  playCallTone('ended');
   call = pending = null;
   clearInterval(callClock);
   callClock = null;
@@ -648,9 +701,11 @@ function callError(error) {
 async function begin(target,answering) {
   if (call) return;
   stopIncomingCallSound();
+  stopCallTone();
   pending = null;
   clearTimeout(target.timer);
   call = target;
+  target.outgoing = !answering;
   target.speakerOn = false;
   window.GapCallAudio?.setCallAudio(true,false);
   target.status = 'Đang mở mic…';
@@ -678,6 +733,7 @@ async function begin(target,answering) {
       if (call !== target) return;
       if (pc.connectionState === 'connected') {
         window.GapCallAudio?.setCallAudio(true,target.speakerOn);
+        stopCallTone();
         clearTimeout(target.timer);
         target.status = 'Đang gọi';
         target.connectedAt = Date.now();
@@ -697,9 +753,10 @@ async function begin(target,answering) {
     const request = signal(target,answering ? 'answer' : 'offer',pc.localDescription.toJSON());
     if (!answering) target.offerRequest = request;
     await request;
+    if (!answering) target.offerSent = true;
     if (call === target && pc.connectionState !== 'connected') {
-      target.status = answering ? 'Đang kết nối…' : 'Đang đổ chuông…';
-      showCall();
+      if (answering) { target.status = 'Đang kết nối…'; showCall(); }
+      else updateCallWaitTone();
     }
   } catch (error) {
     if (call === target) { await hangUp(); inform(callError(error)); }
@@ -716,8 +773,9 @@ async function receive(row) {
   const active = call || pending;
   if (kind === 'offer') {
     if (active) return signal({peer:row.sender,id:callId},'end');
-    playIncomingCallSound();
-    if (notificationPort && !visible()) notificationPort.postMessage(preferences.callSound?'incoming-call':'incoming-call-silent');
+    if (notificationPort && !visible()) {
+      notificationPort.postMessage(JSON.stringify({type:'incoming-call',sound:preferences.callSound,caller:person(row.sender)?.name || 'Người dùng Gặp'}));
+    } else playIncomingCallSound();
     const target = {id:callId,peer:row.sender,offer:data,candidates:earlyCandidates.get(key) || []};
     earlyCandidates.delete(key);
     pending = target;

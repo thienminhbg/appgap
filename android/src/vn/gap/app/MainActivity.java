@@ -257,11 +257,6 @@ public final class MainActivity extends Activity {
             for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
                 if (device.getType() == desired && audio.setCommunicationDevice(device)) return;
             }
-            if (!speaker) {
-                for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
-                    if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { audio.setCommunicationDevice(device); return; }
-                }
-            }
         }
         audio.setSpeakerphoneOn(speaker);
     }
@@ -282,15 +277,16 @@ public final class MainActivity extends Activity {
                 if ("call-ended".equals(data)) {
                     NotificationManager manager = getSystemService(NotificationManager.class);
                     if (manager != null) manager.cancel(2);
-                } else if (!resumed && data.startsWith("incoming-call")) {
-                    showMessageNotification(true, !data.endsWith("-silent"), "Bạn có cuộc gọi đến");
                 } else if (!resumed && data.startsWith("{")) {
                     try {
                         org.json.JSONObject payload = new org.json.JSONObject(data);
-                        if ("new-message".equals(payload.optString("type"))) {
+                        if ("incoming-call".equals(payload.optString("type"))) {
+                            String caller = payload.optString("caller","Người dùng Gặp");
+                            showMessageNotification(true,payload.optBoolean("sound",true),"Cuộc gọi đến",caller);
+                        } else if ("new-message".equals(payload.optString("type"))) {
                             boolean preview = payload.optBoolean("preview",true);
                             String text = preview ? payload.optString("text","Bạn có tin nhắn mới") : "Bạn có tin nhắn mới";
-                            showMessageNotification(false,payload.optBoolean("sound",true),text);
+                            showMessageNotification(false,payload.optBoolean("sound",true),text,"Gặp");
                         }
                     } catch (org.json.JSONException ignored) { }
                 }
@@ -299,7 +295,7 @@ public final class MainActivity extends Activity {
         view.postWebMessage(new WebMessage("gap-notification-channel",new WebMessagePort[]{ports[1]}),endpoint);
     }
 
-    private void showMessageNotification(boolean incomingCall, boolean withSound, String content) {
+    private void showMessageNotification(boolean incomingCall, boolean withSound, String content, String title) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
@@ -324,7 +320,8 @@ public final class MainActivity extends Activity {
         PendingIntent open = PendingIntent.getActivity(this,0,inbox,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         notification.setCategory(incomingCall?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PUBLIC);
-        manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
+        if (incomingCall && Build.VERSION.SDK_INT < 26) notification.setPriority(Notification.PRIORITY_HIGH);
+        manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle(title)
             .setContentText(content).setContentIntent(open).setAutoCancel(true).build());
     }
 
