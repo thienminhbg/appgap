@@ -60,6 +60,8 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> photoSelection;
     private WebMessagePort notificationPort;
     private boolean resumed;
+    private boolean callAudioActive;
+    private boolean callSpeakerEnabled;
     private PowerManager.WakeLock proximityWakeLock;
 
     @Override
@@ -223,6 +225,9 @@ public final class MainActivity extends Activity {
                 AudioManager audio = getSystemService(AudioManager.class);
                 if (audio == null) return;
                 if (active) {
+                    callAudioActive = true;
+                    callSpeakerEnabled = speaker;
+                    CallForegroundService.start(MainActivity.this);
                     audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
                     routeCallAudio(audio,speaker);
                     PowerManager power = getSystemService(PowerManager.class);
@@ -234,6 +239,8 @@ public final class MainActivity extends Activity {
                         proximityWakeLock.acquire();
                     }
                 } else {
+                    callAudioActive = false;
+                    CallForegroundService.stop(MainActivity.this);
                     if (proximityWakeLock != null && proximityWakeLock.isHeld()) proximityWakeLock.release();
                     proximityWakeLock = null;
                     if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
@@ -255,7 +262,8 @@ public final class MainActivity extends Activity {
                     if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { audio.setCommunicationDevice(device); return; }
                 }
             }
-        } else audio.setSpeakerphoneOn(speaker);
+        }
+        audio.setSpeakerphoneOn(speaker);
     }
 
     private String inboxUrl() {
@@ -324,6 +332,13 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (callAudioActive) {
+            AudioManager audio = getSystemService(AudioManager.class);
+            if (audio != null) {
+                audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                routeCallAudio(audio,callSpeakerEnabled);
+            }
+        }
     }
 
     @Override

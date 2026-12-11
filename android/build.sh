@@ -14,7 +14,7 @@ mkdir -p "$work/classes" "$work/dex"
 "$tools/aapt2" compile --dir "$here/res" -o "$work/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$here/AndroidManifest.xml" \
   --java "$work/generated" -o "$work/unsigned.apk" "$work/resources.zip"
-sources=("$here/src/vn/gap/app/MainActivity.java" "$work/generated/vn/gap/app/R.java")
+sources=("$here/src/vn/gap/app/MainActivity.java" "$here/src/vn/gap/app/CallForegroundService.java" "$work/generated/vn/gap/app/R.java")
 if [[ -n "${ECJ_JAR:-}" ]]; then
   java -jar "$ECJ_JAR" -8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "${sources[@]}"
 else

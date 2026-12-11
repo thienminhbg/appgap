@@ -661,6 +661,7 @@ async function begin(target,answering) {
     if (!stream) return;
     if (call !== target) { stream.getTracks().forEach(track => track.stop()); return; }
     target.stream = stream;
+    window.GapCallAudio?.setCallAudio(true,target.speakerOn);
     const pc = new RTCPeerConnection({iceServers:state.iceServers});
     target.pc = pc;
     for (const track of stream.getTracks()) pc.addTrack(track,stream);
@@ -676,6 +677,7 @@ async function begin(target,answering) {
     pc.onconnectionstatechange = () => {
       if (call !== target) return;
       if (pc.connectionState === 'connected') {
+        window.GapCallAudio?.setCallAudio(true,target.speakerOn);
         clearTimeout(target.timer);
         target.status = 'Đang gọi';
         target.connectedAt = Date.now();
