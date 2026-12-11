@@ -47,7 +47,7 @@ let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
 let soundsEnabled = localStorage.getItem('gap-sounds') !== 'off';
-let preferences = {messageSound:soundsEnabled,callSound:true,messageNotifications:true,blockMessages:false,blockCalls:false};
+let preferences = {messageSound:soundsEnabled,callSound:true,messageNotifications:true,messagePreview:true,blockMessages:false,blockCalls:false};
 const reactions = ['😀','😂','🥰','❤️','👍','🔥','🎉','😭','🙏','👋','😊','✨'];
 const postReactions = {
   like:['👍','Thích'],love:['❤️','Yêu thích'],laugh:['😂','Haha'],
@@ -280,7 +280,8 @@ function updateMessageNotice(inbox) {
   if (latestIncoming === undefined) latestIncoming = newest;
   if (nativeIncoming === undefined) nativeIncoming = newest;
   if (preferences.messageNotifications && newest > nativeIncoming && notificationPort && inbox.some(thread => thread.latestIncoming > nativeIncoming && thread.unread)) {
-    notificationPort.postMessage(preferences.messageSound?'new-message':'new-message-silent');
+    const newestMessage = inbox.find(thread => thread.latestIncoming > nativeIncoming && thread.unread);
+    notificationPort.postMessage(JSON.stringify({type:'new-message',sound:preferences.messageSound,preview:preferences.messagePreview,text:newestMessage?.body || 'Bạn có tin nhắn mới'}));
   }
   nativeIncoming = newest;
   if (!preferences.messageNotifications) { latestIncoming = newest; return; }
@@ -571,6 +572,7 @@ async function hangUp(notify = true) {
   const current = call || pending;
   if (!current) return;
   const rejecting = Boolean(pending && current === pending);
+  notificationPort?.postMessage('call-ended');
   stopIncomingCallSound();
   call = pending = null;
   clearInterval(callClock);
@@ -691,8 +693,8 @@ async function receive(row) {
     return earlyCandidates.get(key).push(data);
   }
   if (!active || active.id !== callId || active.peer !== row.sender) return;
-  if (kind === 'reject') { await hangUp(false); return inform('Người nhận đã từ chối cuộc gọi.'); }
-  if (kind === 'end') { await hangUp(false); return inform('Đầu bên kia đã kết thúc cuộc gọi.'); }
+  if (kind === 'reject') { notificationPort?.postMessage('call-ended'); await hangUp(false); return inform('Người nhận đã từ chối cuộc gọi.'); }
+  if (kind === 'end') { notificationPort?.postMessage('call-ended'); await hangUp(false); return inform('Đầu bên kia đã kết thúc cuộc gọi.'); }
   if (kind === 'answer' && active.pc) return applyDescription(active,data);
   if (kind === 'candidate') {
     if (active.pc?.remoteDescription) await active.pc.addIceCandidate(data);

@@ -9,7 +9,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, token TEXT UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS profile_settings (
     profile TEXT PRIMARY KEY, message_sound INTEGER NOT NULL DEFAULT 1, call_sound INTEGER NOT NULL DEFAULT 1,
-    message_notifications INTEGER NOT NULL DEFAULT 1, block_messages INTEGER NOT NULL DEFAULT 0,
+    message_notifications INTEGER NOT NULL DEFAULT 1, message_preview INTEGER NOT NULL DEFAULT 1,
+    block_messages INTEGER NOT NULL DEFAULT 0,
     block_calls INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
@@ -44,6 +45,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS posts_author ON posts(author,id);
   CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
 `);
+if (!db.prepare('PRAGMA table_info(profile_settings)').all().some(column => column.name==='message_preview')) {
+  db.exec('ALTER TABLE profile_settings ADD COLUMN message_preview INTEGER NOT NULL DEFAULT 1');
+}
 const commentColumns = new Set(db.prepare('PRAGMA table_info(comments)').all().map(column => column.name));
 if (!db.prepare('PRAGMA table_info(posts)').all().some(column => column.name==='location')) {
   db.exec('ALTER TABLE posts ADD COLUMN location TEXT');
@@ -71,7 +75,7 @@ const profiles = db.prepare(`SELECT ${profileFields},COALESCE(profile_activity.a
   FROM profiles LEFT JOIN profile_activity ON profile_activity.profile=profiles.id ORDER BY name`);
 const userForToken = db.prepare(`SELECT ${profileFields} FROM profiles WHERE token=?`);
 const publicProfile = db.prepare(`SELECT ${profileFields} FROM profiles WHERE id=?`);
-const getSettings = db.prepare('SELECT message_sound AS messageSound,call_sound AS callSound,message_notifications AS messageNotifications,block_messages AS blockMessages,block_calls AS blockCalls FROM profile_settings WHERE profile=?');
+const getSettings = db.prepare('SELECT message_sound AS messageSound,call_sound AS callSound,message_notifications AS messageNotifications,message_preview AS messagePreview,block_messages AS blockMessages,block_calls AS blockCalls FROM profile_settings WHERE profile=?');
 const ensureSettings = db.prepare('INSERT OR IGNORE INTO profile_settings (profile) VALUES (?)');
 const photoByVersion = db.prepare('SELECT data FROM profile_photos WHERE profile=? AND kind=? AND version=?');
 const savePhoto = db.prepare(`INSERT INTO profile_photos VALUES (?,?,?,?)
@@ -435,10 +439,10 @@ createServer(async (req, res) => {
       }
     } else body = await readBody(req);
     if (path === '/api/settings') {
-      const fields = ['messageSound','callSound','messageNotifications','blockMessages','blockCalls'];
+      const fields = ['messageSound','callSound','messageNotifications','messagePreview','blockMessages','blockCalls'];
       if (fields.some(field => typeof body[field] !== 'boolean')) return json(res,400,{error:'Cài đặt không hợp lệ.'});
       ensureSettings.run(me.id);
-      db.prepare(`UPDATE profile_settings SET message_sound=?,call_sound=?,message_notifications=?,block_messages=?,block_calls=? WHERE profile=?`)
+      db.prepare(`UPDATE profile_settings SET message_sound=?,call_sound=?,message_notifications=?,message_preview=?,block_messages=?,block_calls=? WHERE profile=?`)
         .run(...fields.map(field => Number(body[field])),me.id);
       return json(res,200,{settings:body});
     } else if (path === '/api/profile') {

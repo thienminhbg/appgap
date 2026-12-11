@@ -223,16 +223,28 @@ public final class MainActivity extends Activity {
             @Override
             public void onMessage(WebMessagePort port, WebMessage message) {
                 String data = message.getData();
-                if (port == notificationPort && !resumed &&
-                    (data.startsWith("new-message") || data.startsWith("incoming-call"))) {
-                    showMessageNotification(data.startsWith("incoming-call"), !data.endsWith("-silent"));
+                if (port != notificationPort) return;
+                if ("call-ended".equals(data)) {
+                    NotificationManager manager = getSystemService(NotificationManager.class);
+                    if (manager != null) manager.cancel(2);
+                } else if (!resumed && data.startsWith("incoming-call")) {
+                    showMessageNotification(true, !data.endsWith("-silent"), "Bạn có cuộc gọi đến");
+                } else if (!resumed && data.startsWith("{")) {
+                    try {
+                        org.json.JSONObject payload = new org.json.JSONObject(data);
+                        if ("new-message".equals(payload.optString("type"))) {
+                            boolean preview = payload.optBoolean("preview",true);
+                            String text = preview ? payload.optString("text","Bạn có tin nhắn mới") : "Bạn có tin nhắn mới";
+                            showMessageNotification(false,payload.optBoolean("sound",true),text);
+                        }
+                    } catch (org.json.JSONException ignored) { }
                 }
             }
         });
         view.postWebMessage(new WebMessage("gap-notification-channel",new WebMessagePort[]{ports[1]}),endpoint);
     }
 
-    private void showMessageNotification(boolean incomingCall, boolean withSound) {
+    private void showMessageNotification(boolean incomingCall, boolean withSound, String content) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
@@ -258,7 +270,7 @@ public final class MainActivity extends Activity {
         notification.setCategory(incomingCall?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PUBLIC);
         manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
-            .setContentText(incomingCall ? "Bạn có cuộc gọi đến" : "Bạn có tin nhắn mới").setContentIntent(open).setAutoCancel(true).build());
+            .setContentText(content).setContentIntent(open).setAutoCancel(true).build());
     }
 
     @Override
