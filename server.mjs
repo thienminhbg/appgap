@@ -535,7 +535,7 @@ createServer(async (req, res) => {
         ON CONFLICT (post,author) DO UPDATE SET kind=excluded.kind`).run(body.id,me.id,kind);
     } else if (path === '/api/signal') {
       if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to) ||
-          typeof body.callId !== 'string' || !['offer','answer','candidate','end'].includes(body.kind)) {
+          typeof body.callId !== 'string' || !['offer','answer','candidate','end','reject'].includes(body.kind)) {
         return json(res,400,{error:'Cuộc gọi không hợp lệ.'});
       }
       if (body.kind === 'offer') {

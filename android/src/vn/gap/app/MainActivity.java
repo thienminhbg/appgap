@@ -256,7 +256,7 @@ public final class MainActivity extends Activity {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this,0,inbox,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         notification.setCategory(incomingCall?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC).setFullScreenIntent(open,incomingCall);
+            .setVisibility(Notification.VISIBILITY_PUBLIC);
         manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
             .setContentText(incomingCall ? "Bạn có cuộc gọi đến" : "Bạn có tin nhắn mới").setContentIntent(open).setAutoCancel(true).build());
     }

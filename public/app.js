@@ -570,6 +570,7 @@ function showCall() {
 async function hangUp(notify = true) {
   const current = call || pending;
   if (!current) return;
+  const rejecting = Boolean(pending && current === pending);
   stopIncomingCallSound();
   call = pending = null;
   clearInterval(callClock);
@@ -582,7 +583,7 @@ async function hangUp(notify = true) {
   showCall();
   if (notify && (current.offer || current.offerRequest)) {
     await Promise.resolve(current.offerRequest).catch(() => {});
-    await signal(current,'end').catch(() => {});
+    await signal(current,rejecting?'reject':'end').catch(() => {});
   }
 }
 async function openMicrophone(target) {
@@ -690,7 +691,8 @@ async function receive(row) {
     return earlyCandidates.get(key).push(data);
   }
   if (!active || active.id !== callId || active.peer !== row.sender) return;
-  if (kind === 'end') { await hangUp(false); return inform('Cuộc gọi đã kết thúc.'); }
+  if (kind === 'reject') { await hangUp(false); return inform('Người nhận đã từ chối cuộc gọi.'); }
+  if (kind === 'end') { await hangUp(false); return inform('Đầu bên kia đã kết thúc cuộc gọi.'); }
   if (kind === 'answer' && active.pc) return applyDescription(active,data);
   if (kind === 'candidate') {
     if (active.pc?.remoteDescription) await active.pc.addIceCandidate(data);
