@@ -9,6 +9,8 @@ const reactorsDialog = document.querySelector('#reactors-dialog');
 const followersDialog = document.querySelector('#followers-dialog');
 const profileEditorDialog = document.querySelector('#profile-editor-dialog');
 const profileEditorForm = document.querySelector('#profile-editor-form');
+const profilePhotoDialog = document.querySelector('#profile-photo-dialog');
+const profilePhotoLarge = document.querySelector('#profile-photo-large');
 const photoEditorDialog = document.querySelector('#photo-editor-dialog');
 const photoEditorForm = document.querySelector('#photo-editor-form');
 const photoEditorTitle = document.querySelector('#photo-editor-title');
@@ -34,7 +36,7 @@ function postFromUrl() {
 }
 let openPost = postFromUrl();
 let page = openPost ? 'post' : new URLSearchParams(location.search).has('inbox') ? 'chat' : 'feed';
-let peer = '', cursor = 0, state, call, pending, poll, noticeTimer;
+let peer = '', cursor = Number(window.GapCallAudio?.getSignalCursor?.() || 0), state, call, pending, poll, noticeTimer;
 let markedRead = 0, replyTo, postReturn, attachmentUrl;
 let profilePeer = '', latestIncoming, messageNoticeTimer, deliveryRequest;
 let photoKind = '', photoSource, photoPreviewUrl = '', photoLoad = 0;
@@ -42,12 +44,16 @@ let photoAlignment = {x:.5,y:.5,zoom:1};
 const photoPointers = new Map();
 let photoGestureMoved = false, photoGestureMulti = false, photoLastTap = null, photoPinchStart = null;
 let callClock;
-let chatAttachment = null, chatAttachmentUrl = '', voiceRecorder = null, voiceStream = null, voiceChunks = [], voiceTooLarge = false, voiceDiscarded = false;
+let chatAttachment = null, chatAttachmentUrl = '', voiceRecorder = null, voiceStream = null, voiceChunks = [], voiceTooLarge = false, voiceDiscarded = false, voiceStartedAt = 0, voiceElapsedTimer = null;
 const chatMediaUrls = new Map(), chatMediaPending = new Map();
 let chatMediaObserver = null, chatMediaEpoch = 0;
 let soundContext, callToneTimer, callToneMode = '', callToneNodes = [], lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
+const callIntentParams = new URLSearchParams(location.search);
+let callIntentAction = callIntentParams.get('callAction') || '';
+const callIntentId = callIntentParams.get('callId') || '';
+const callIntentPeer = callIntentParams.get('callPeer') || '';
 let soundsEnabled = localStorage.getItem('gap-sounds') !== 'off';
 let preferences = {messageSound:soundsEnabled,callSound:true,messageNotifications:true,messagePreview:true};
 const reactions = ['😀','😂','🥰','❤️','👍','🔥','🎉','😭','🙏','👋','😊','✨'];
@@ -63,6 +69,10 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 function photoUrl(profile,kind) {
   return '/media/profile/'+encodeURIComponent(profile.id)+'/'+kind+'/'+encodeURIComponent(profile[kind]);
+}
+function birthDateLabel(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+  return match ? match[3]+'/'+match[2]+'/'+match[1] : '';
 }
 function avatar(name,profile) {
   const initial = [...name][0] || '?';
@@ -213,6 +223,10 @@ function clearChatAttachment() {
   const preview = document.querySelector('#chat-attachment-preview');
   if (preview) { preview.hidden = true; preview.innerHTML = ''; }
 }
+function formatAudioDuration(seconds) {
+  const total = Math.max(0,Math.floor(Number(seconds) || 0));
+  return Math.floor(total/60)+':'+String(total%60).padStart(2,'0');
+}
 function setChatAttachment(attachment) {
   clearChatAttachment();
   chatAttachment = attachment;
@@ -221,7 +235,7 @@ function setChatAttachment(attachment) {
   if (!preview) return;
   const content = attachment.kind === 'image'
     ? '<img src="'+chatAttachmentUrl+'" alt="Ảnh sắp gửi">'
-    : '<audio controls src="'+chatAttachmentUrl+'"></audio><span>Tin nhắn thoại</span>';
+    : '<audio controls src="'+chatAttachmentUrl+'"></audio><span>Tin nhắn thoại · '+formatAudioDuration(attachment.duration)+'</span>';
   preview.innerHTML = content+'<button type="button" data-action="clear-chat-attachment" aria-label="Bỏ tệp đính kèm">×</button>';
   preview.hidden = false;
 }
@@ -317,6 +331,10 @@ async function toggleVoiceRecording(button) {
     }
   };
   voiceRecorder.onstop = () => {
+    clearInterval(voiceElapsedTimer);
+    voiceElapsedTimer = null;
+    const duration = Math.max(1,Math.round((Date.now()-voiceStartedAt)/1000));
+    voiceStartedAt = 0;
     voiceStream?.getTracks().forEach(track => track.stop());
     voiceStream = null;
     const recorder = voiceRecorder;
@@ -327,11 +345,19 @@ async function toggleVoiceRecording(button) {
     if (voiceTooLarge) { voiceChunks = []; inform('Tin nhắn ghi âm tối đa 20 MB.'); return; }
     const blob = new Blob(voiceChunks,{type:recorder?.mimeType || 'audio/webm'});
     voiceChunks = [];
-    if (blob.size) setChatAttachment({kind:'audio',blob,name:'tin-nhan-thoai'});
+    if (blob.size) setChatAttachment({kind:'audio',blob,name:'tin-nhan-thoai',duration});
   };
   voiceRecorder.start(250);
+  voiceStartedAt = Date.now();
+  voiceElapsedTimer = setInterval(() => {
+    const recordButton = main.querySelector('[data-action="record-audio"]');
+    if (!recordButton || voiceRecorder?.state !== 'recording') return;
+    const elapsed = formatAudioDuration((Date.now()-voiceStartedAt)/1000);
+    recordButton.textContent = '■ '+elapsed;
+    recordButton.setAttribute('aria-label','Dừng ghi âm '+elapsed);
+  },250);
   button.classList.add('is-recording');
-  button.textContent = '■';
+  button.textContent = '■ 0:00';
   inform('Đang ghi âm. Chạm nút micro để kết thúc.');
 }
 async function sendChatMessage(form) {
@@ -340,6 +366,7 @@ async function sendChatMessage(form) {
   const payload = new FormData();
   payload.set('to',peer);
   payload.set('body',text);
+  if (chatAttachment?.kind === 'audio') payload.set('duration',String(chatAttachment.duration || 0));
   if (chatAttachment) payload.append('media',chatAttachment.blob,chatAttachment.name || 'tin-nhan-thoai');
   const response = await fetch('/api/message',{method:'POST',headers:{Authorization:'Bearer '+(token || '')},body:payload});
   const result = await response.json();
@@ -398,12 +425,12 @@ function profileSummary(profile,stats) {
     '<button data-action="profile-posts"><strong>'+count('posts')+'</strong><span>Bài đăng</span></button></div>';
   const own = profile.id === state.me.id;
   const actions = own ? '' : '<div class="profile-actions"><button data-action="peer" data-id="'+escape(profile.id)+'">Nhắn tin</button></div>';
-  const info = [profile.gender==='female'?'Nữ':profile.gender==='male'?'Nam':profile.gender==='other'?'Khác':'',profile.birthDate || '',profile.region || ''].filter(Boolean).join(' · ');
+  const info = [profile.gender==='female'?'Nữ':profile.gender==='male'?'Nam':profile.gender==='other'?'Khác':'',birthDateLabel(profile.birthDate),profile.region || ''].filter(Boolean).join(' · ');
   const menu = own ? '' : '<button class="profile-menu-trigger" data-action="profile-menu" aria-label="Tùy chọn hồ sơ" title="Tùy chọn hồ sơ">•••</button>';
   const edit = own ? '<button class="profile-edit-trigger" data-action="edit-profile" aria-label="Chỉnh sửa hồ sơ" title="Chỉnh sửa hồ sơ">'+
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16.5V20h3.5L19 8.5 15.5 5 4 16.5z"></path><path d="m13.5 7 3.5 3.5"></path><path d="m17.5 6 1-1a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2l-1 1"></path></svg></button>' : '';
-  return '<div class="profile-cover">'+(profile.cover?'<img alt="Ảnh bìa" src="'+photoUrl(profile,'cover')+'">':'')+
-    edit+menu+'</div><div class="profile-summary">'+avatar(profile.name,profile)+'<h2>'+escape(profile.name)+'</h2>'+
+  return '<div class="profile-cover">'+(profile.cover?'<button type="button" class="profile-photo-cover" data-action="view-profile-photo" data-id="'+escape(profile.id)+'" data-kind="cover" aria-label="Xem ảnh bìa"><img alt="Ảnh bìa" src="'+photoUrl(profile,'cover')+'"></button>':'')+
+    edit+menu+'</div><div class="profile-summary">'+(profile.avatar?'<button type="button" class="profile-photo-avatar" data-action="view-profile-photo" data-id="'+escape(profile.id)+'" data-kind="avatar" aria-label="Xem ảnh đại diện">'+avatar(profile.name,profile)+'</button>':avatar(profile.name,profile))+'<h2>'+escape(profile.name)+'</h2>'+
     (info?'<p class="profile-info">'+escape(info)+'</p>':'')+(profile.bio?'<p>'+escape(profile.bio)+'</p>':'')+metrics+actions+'</div>';
 }
 function updateProfilePhotoChoices() {
@@ -558,7 +585,7 @@ function update() {
       const message = item.value;
       const mine = message.sender === state.me.id;
       const attachment = message.mediaKind === 'image' ? '<img class="chat-image" data-media-version="'+escape(message.media)+'" alt="Ảnh trong tin nhắn" loading="lazy">' :
-        message.mediaKind === 'audio' ? '<audio class="chat-audio" controls preload="none" data-media-version="'+escape(message.media)+'"></audio>' : '';
+        message.mediaKind === 'audio' ? (message.mediaDuration>0?'<small class="chat-audio-duration">Tin nhắn thoại · '+formatAudioDuration(message.mediaDuration)+'</small>':'')+'<audio class="chat-audio" controls preload="none" data-media-version="'+escape(message.media)+'"></audio>' : '';
       const messageText = message.media ? (message.body==='Đã gửi ảnh' || message.body==='Tin nhắn thoại' ? '' : escape(message.body)) : escape(message.body);
       return '<div class="bubble '+(mine?'mine':'')+'" title="'+time(message.at)+'">'+messageText+attachment+
         (mine?'<small class="receipt">'+(receipts[message.receipt] || receipts.sent)+'</small>':'')+'</div>';
@@ -568,8 +595,10 @@ function update() {
 }
 async function refresh() {
   if (!token) return;
+  if (!visible() && !call && window.GapCallAudio?.hasNotificationSession?.()) return;
   if (poll) return poll.catch(() => {});
   poll = (async () => {
+    cursor = Math.max(cursor,Number(window.GapCallAudio?.getSignalCursor?.() || 0));
     const selected = peer;
     const wallProfile = page === 'profile' && state ? currentProfile().id : '';
     const detailId = page === 'post' ? openPost : null;
@@ -611,6 +640,12 @@ async function refresh() {
         inform(error.message);
       }
     }
+    const queuedCall = window.GapCallAudio?.consumePendingCall?.();
+    if (queuedCall) {
+      try { await receive(JSON.parse(queuedCall)); }
+      catch (error) { inform(error.message); }
+    }
+    window.GapCallAudio?.setNotificationSession?.(token,cursor,nativeIncoming || 0,visible(),preferences.callSound,preferences.messageSound,preferences.messageNotifications,preferences.messagePreview);
   })();
   try { await poll; }
   catch (error) {
@@ -772,14 +807,25 @@ async function receive(row) {
   const key = row.sender+':'+callId;
   const active = call || pending;
   if (kind === 'offer') {
-    if (active) return signal({peer:row.sender,id:callId},'end');
+    if (active) {
+      if (active.id===callId && active.peer===row.sender) return;
+      return signal({peer:row.sender,id:callId},'end');
+    }
     if (notificationPort && !visible()) {
-      notificationPort.postMessage(JSON.stringify({type:'incoming-call',sound:preferences.callSound,caller:person(row.sender)?.name || 'Người dùng Gặp'}));
+      notificationPort.postMessage(JSON.stringify({type:'incoming-call',sound:preferences.callSound,caller:person(row.sender)?.name || 'Người dùng Gặp',peer:row.sender,callId,row}));
     } else playIncomingCallSound();
     const target = {id:callId,peer:row.sender,offer:data,candidates:earlyCandidates.get(key) || []};
     earlyCandidates.delete(key);
     pending = target;
     target.timer = setTimeout(() => { if (pending === target) void hangUp(); },45000);
+    if (callIntentId === callId && (!callIntentPeer || callIntentPeer===row.sender) && callIntentAction === 'answer') {
+      callIntentAction = '';
+      return begin(target,true);
+    }
+    if (callIntentId === callId && (!callIntentPeer || callIntentPeer===row.sender) && callIntentAction === 'decline') {
+      callIntentAction = '';
+      return hangUp();
+    }
     return showCall();
   }
   if (kind === 'candidate' && (!active || active.id !== callId || active.peer !== row.sender)) {
@@ -1348,6 +1394,14 @@ document.addEventListener('click',async event => {
       case 'clear-chat-attachment': clearChatAttachment(); break;
       case 'my-profile': if (page !== 'profile' || profilePeer) showProfile(); break;
       case 'view-profile': showProfile(button.dataset.id); break;
+      case 'view-profile-photo': {
+        const profile = person(button.dataset.id);
+        if (!profile?.[button.dataset.kind]) break;
+        profilePhotoLarge.src = photoUrl(profile,button.dataset.kind);
+        profilePhotoDialog.showModal();
+        break;
+      }
+      case 'close-profile-photo': profilePhotoDialog.close(); break;
       case 'follow': await changeFollow(button); break;
       case 'profile-menu': showRelationshipMenu(currentProfile().id,'profile'); break;
       case 'conversation-menu': showRelationshipMenu(peer,'chat'); break;

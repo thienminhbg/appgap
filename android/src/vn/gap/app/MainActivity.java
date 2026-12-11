@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
     private static final int IMAGE_PICKER = 11;
     private static final int STARTUP_PERMISSIONS = 12;
     private static final String MESSAGE_CHANNEL = "gap-messages";
-    private static final String OPEN_INBOX = "vn.gap.app.OPEN_INBOX";
+    static final String OPEN_INBOX = "vn.gap.app.OPEN_INBOX";
     private static final String DEFAULT_SERVER = "https://v2.snapfyp.pro";
     private static final int PURPLE = Color.rgb(84, 42, 176);
     private static final int INK = Color.rgb(36, 26, 59);
@@ -220,6 +220,15 @@ public final class MainActivity extends Activity {
     }
 
     private final class CallAudioBridge {
+        @JavascriptInterface public void setNotificationSession(String token, long cursor, long messageCursor,
+                boolean visible, boolean callSound, boolean messageSound, boolean messageNotifications, boolean messagePreview) {
+            CallForegroundService.updateSession(MainActivity.this,endpoint.toString(),token,cursor,messageCursor,
+                visible,callSound,messageSound,messageNotifications,messagePreview);
+        }
+        @JavascriptInterface public long getSignalCursor() { return CallForegroundService.getSignalCursor(MainActivity.this); }
+        @JavascriptInterface public String consumePendingCall() { return CallForegroundService.consumePendingCall(MainActivity.this); }
+        @JavascriptInterface public boolean hasNotificationSession() { return CallForegroundService.hasSession(MainActivity.this); }
+
         @JavascriptInterface public void setCallAudio(boolean active, boolean speaker) {
             runOnUiThread(() -> {
                 AudioManager audio = getSystemService(AudioManager.class);
@@ -262,7 +271,14 @@ public final class MainActivity extends Activity {
     }
 
     private String inboxUrl() {
-        return endpoint.buildUpon().appendQueryParameter("inbox","1").build().toString();
+        Uri.Builder url = endpoint.buildUpon().appendQueryParameter("inbox","1");
+        Intent intent = getIntent();
+        if (intent!=null && intent.hasExtra("gap-call-action")) {
+            url.appendQueryParameter("callAction",intent.getStringExtra("gap-call-action"));
+            url.appendQueryParameter("callId",intent.getStringExtra("gap-call-id"));
+            url.appendQueryParameter("callPeer",intent.getStringExtra("gap-call-peer"));
+        }
+        return url.build().toString();
     }
 
     private void registerNotifications(WebView view) {
@@ -277,12 +293,20 @@ public final class MainActivity extends Activity {
                 if ("call-ended".equals(data)) {
                     NotificationManager manager = getSystemService(NotificationManager.class);
                     if (manager != null) manager.cancel(2);
+                } else if (!resumed && data.startsWith("incoming-call")) {
+                    showMessageNotification(true,!data.endsWith("-silent"),"Cuộc gọi đến","Người dùng Gặp");
                 } else if (!resumed && data.startsWith("{")) {
                     try {
                         org.json.JSONObject payload = new org.json.JSONObject(data);
                         if ("incoming-call".equals(payload.optString("type"))) {
                             String caller = payload.optString("caller","Người dùng Gặp");
-                            showMessageNotification(true,payload.optBoolean("sound",true),"Cuộc gọi đến",caller);
+                            String peer = payload.optString("peer","");
+                            String callId = payload.optString("callId","");
+                            org.json.JSONObject row = payload.optJSONObject("row");
+                            if (row!=null) {
+                                CallForegroundService.savePendingCall(MainActivity.this,row.toString());
+                                CallForegroundService.showIncomingCallNotification(MainActivity.this,caller,peer,callId,row.toString(),payload.optBoolean("sound",true));
+                            } else showMessageNotification(true,payload.optBoolean("sound",true),"Cuộc gọi đến",caller);
                         } else if ("new-message".equals(payload.optString("type"))) {
                             boolean preview = payload.optBoolean("preview",true);
                             String text = preview ? payload.optString("text","Bạn có tin nhắn mới") : "Bạn có tin nhắn mới";
@@ -319,7 +343,7 @@ public final class MainActivity extends Activity {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(this,0,inbox,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         notification.setCategory(incomingCall?Notification.CATEGORY_CALL:Notification.CATEGORY_MESSAGE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC);
+            .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true);
         if (incomingCall && Build.VERSION.SDK_INT < 26) notification.setPriority(Notification.PRIORITY_HIGH);
         manager.notify(incomingCall ? 2 : 1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle(title)
             .setContentText(content).setContentIntent(open).setAutoCancel(true).build());
@@ -329,6 +353,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        CallForegroundService.setAppVisible(this,true);
         if (callAudioActive) {
             AudioManager audio = getSystemService(AudioManager.class);
             if (audio != null) {
@@ -341,6 +366,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        CallForegroundService.setAppVisible(this,false);
         super.onPause();
     }
 

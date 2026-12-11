@@ -18,7 +18,8 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS message_media (
-    message_id INTEGER PRIMARY KEY, version TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
+    message_id INTEGER PRIMARY KEY, version TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
+    duration_seconds INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, author TEXT, body TEXT, at INTEGER, location TEXT);
   CREATE TABLE IF NOT EXISTS likes (post INTEGER, author TEXT, kind TEXT NOT NULL DEFAULT 'like', PRIMARY KEY (post,author));
@@ -63,6 +64,9 @@ db.exec(`
 `);
 if (!db.prepare('PRAGMA table_info(profile_settings)').all().some(column => column.name==='message_preview')) {
   db.exec('ALTER TABLE profile_settings ADD COLUMN message_preview INTEGER NOT NULL DEFAULT 1');
+}
+if (!db.prepare('PRAGMA table_info(message_media)').all().some(column => column.name==='duration_seconds')) {
+  db.exec('ALTER TABLE message_media ADD COLUMN duration_seconds INTEGER NOT NULL DEFAULT 0');
 }
 for (const [column,definition] of [['gender',"TEXT NOT NULL DEFAULT ''"],['birth_date',"TEXT NOT NULL DEFAULT ''"],['region',"TEXT NOT NULL DEFAULT ''"]]) {
   if (!db.prepare('PRAGMA table_info(profiles)').all().some(item => item.name===column)) {
@@ -236,11 +240,11 @@ async function readBytes(req, limit) {
 }
 
 function imageMime(data) {
-  if (data.length < 10) return null;
-  if (data.subarray(0,3).toString('hex') === 'ffd8ff' && data.subarray(-2).toString('hex') === 'ffd9') return 'image/jpeg';
+  if (data.length < 6) return null;
+  if (data.subarray(0,3).toString('hex') === 'ffd8ff') return 'image/jpeg';
   if (data.subarray(0,8).toString('hex') === '89504e470d0a1a0a') return 'image/png';
-  if (['GIF87a','GIF89a'].includes(data.toString('ascii',0,6)) && data.at(-1) === 0x3b) return 'image/gif';
-  if (data.toString('ascii',0,4) === 'RIFF' && data.toString('ascii',8,12) === 'WEBP' && data.readUInt32LE(4)+8 === data.length) return 'image/webp';
+  if (['GIF87a','GIF89a'].includes(data.toString('ascii',0,6))) return 'image/gif';
+  if (data.length >= 12 && data.toString('ascii',0,4) === 'RIFF' && data.toString('ascii',8,12) === 'WEBP') return 'image/webp';
   if (data.readUInt16LE(0) === 0 &&
       data.readUInt16LE(2) === 1 && data.readUInt16LE(4) > 0) return 'image/vnd.microsoft.icon';
   return null;
@@ -359,6 +363,18 @@ createServer(async (req, res) => {
       if (more) people.pop();
       return json(res,200,{people,next:more?people.at(-1).id:null});
     }
+    if (get && path === '/api/notifications') {
+      ensureSettings.run(me.id);
+      const settings = getSettings.get(me.id);
+      const after = Math.max(0,Number(url.searchParams.get('after')) || 0);
+      const messagesAfter = Math.max(0,Number(url.searchParams.get('messagesAfter')) || 0);
+      return json(res,200,{
+        settings:Object.fromEntries(Object.entries(settings).map(([key,value]) => [key,Boolean(value)])),
+        people:db.prepare('SELECT id,name FROM profiles ORDER BY name').all(),
+        signals:db.prepare('SELECT * FROM signals WHERE recipient=? AND id>? AND at>? ORDER BY id LIMIT 100').all(me.id,after,now-90000),
+        messages:db.prepare('SELECT id,sender,body,at FROM messages WHERE recipient=? AND id>? ORDER BY id LIMIT 100').all(me.id,messagesAfter)
+      });
+    }
     if (get && path === '/api/state') {
       ensureSettings.run(me.id);
       const savedSettings = getSettings.get(me.id);
@@ -390,6 +406,7 @@ createServer(async (req, res) => {
         messages:db.prepare(`SELECT recent.*,
           (SELECT version FROM message_media WHERE message_id=recent.id) AS media,
           (SELECT kind FROM message_media WHERE message_id=recent.id) AS mediaKind,
+          (SELECT duration_seconds FROM message_media WHERE message_id=recent.id) AS mediaDuration,
           CASE
           WHEN recent.id<=read_positions.message THEN 'seen'
           WHEN recent.id<=delivery_positions.message THEN 'delivered'
@@ -473,9 +490,11 @@ createServer(async (req, res) => {
         const data = Buffer.from(await file.arrayBuffer());
         const imageType = imageMime(data);
         const declaredType = String(file.type || '').split(';')[0].toLowerCase();
-        const audioTypes = new Set(['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav']);
-        if (imageType) messageAttachment = {kind:'image',mime:imageType,data};
-        else if (audioTypes.has(declaredType)) messageAttachment = {kind:'audio',mime:declaredType,data};
+        const declaredImageTypes = new Set(['image/jpeg','image/png','image/webp','image/gif']);
+        const audioTypes = new Set(['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','audio/x-wav','audio/3gpp','audio/3gpp2','audio/aac','audio/x-m4a']);
+        const durationSeconds = Math.max(0,Math.min(3600,Math.round(Number(fields.get('duration')) || 0)));
+        if (imageType || declaredImageTypes.has(declaredType)) messageAttachment = {kind:'image',mime:imageType || declaredType,data,duration:0};
+        else if (audioTypes.has(declaredType)) messageAttachment = {kind:'audio',mime:declaredType,data,duration:durationSeconds};
         else return json(res,400,{error:'Chỉ hỗ trợ ảnh hoặc tin nhắn thoại.'});
       }
     } else body = await readBody(req);
@@ -528,8 +547,9 @@ createServer(async (req, res) => {
         const fallback = messageAttachment?.kind === 'image' ? 'Đã gửi ảnh' : messageAttachment ? 'Tin nhắn thoại' : '';
         const {lastInsertRowid} = db.prepare('INSERT INTO messages (sender,recipient,body,at) VALUES (?,?,?,?)')
           .run(me.id,body.to,content || fallback,now);
-        if (messageAttachment) db.prepare('INSERT INTO message_media VALUES (?,?,?,?,?)')
-          .run(lastInsertRowid,randomUUID(),messageAttachment.kind,messageAttachment.mime,messageAttachment.data);
+        if (messageAttachment) db.prepare(`INSERT INTO message_media
+          (message_id,version,kind,mime,data,duration_seconds) VALUES (?,?,?,?,?,?)`)
+          .run(lastInsertRowid,randomUUID(),messageAttachment.kind,messageAttachment.mime,messageAttachment.data,messageAttachment.duration || 0);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');

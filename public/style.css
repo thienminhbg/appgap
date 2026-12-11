@@ -175,10 +175,12 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .call-event.mine > span:first-child { background: var(--accent); color: white }
 .chat-image { display: block; width: auto; max-width: min(250px,65vw); max-height: 340px; margin-top: 4px; border-radius: 12px; object-fit: contain; }
 .chat-audio { display: block; width: min(260px,68vw); max-width: 100%; margin-top: 3px; }
+.chat-audio-duration { display: block; margin: 4px 0 2px; font-size: .78rem; opacity: .82 }
 .chat-form { gap: 7px; padding: 10px 13px; border-top: 1px solid var(--line) }
 .chat-form input[name="body"] { flex: 1; min-width: 0; margin: 0; }
 .chat-tool { flex: none; width: 42px; min-width: 42px; height: 42px; padding: 5px; font-size: 20px; }
 .record-button.is-recording { background: #b83246; color: #fff; animation: recording-pulse 1s infinite alternate; }
+.record-button.is-recording { width: auto; min-width: 76px; white-space: nowrap; }
 @keyframes recording-pulse { to { box-shadow: 0 0 0 5px #b8324633 } }
 .chat-attachment-preview { position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--surface); }
 .chat-attachment-preview[hidden] { display: none; }
@@ -187,6 +189,8 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .chat-attachment-preview button { margin-left: auto; }
 .profile-card { overflow: hidden; padding: 0 }
 .profile-cover { height: 126px; position: relative }
+.profile-photo-cover { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border-radius: 0; background: transparent }
+.profile-cover > .profile-photo-cover img { width: 100%; height: 100%; object-fit: cover }
 .profile-edit-trigger {
   position: absolute; top: 12px; right: 12px; z-index: 1;
   display: grid; place-items: center; width: 42px; height: 42px; min-height: 42px;
@@ -197,6 +201,8 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .profile-menu-trigger { position: absolute; top: 12px; right: 12px; z-index: 1; border: 1px solid #ffffffa3; border-radius: 50%; background: #241a3bd9; color: white }
 .profile-summary { padding: 0 17px 17px }
 .profile-summary .avatar { width: 68px; height: 68px; margin: -34px 0 10px; border: 4px solid white; box-shadow: 0 4px 12px #542ab026; font-size: 27px; position: relative }
+.profile-photo-avatar { display: block; width: 68px; height: 68px; margin: -34px 0 10px; padding: 0; border-radius: 50%; background: transparent }
+.profile-photo-avatar .avatar { display: grid; margin: 0; }
 .profile-summary p { white-space: pre-wrap; margin: 0; color: var(--muted) }
 .profile-summary .profile-info { margin-bottom: 8px; font-size: .9rem }
 .gender-mark { display: inline-grid; flex: none; place-items: center; width: 19px; height: 19px; margin-left: 4px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: .8rem; font-weight: 750; line-height: 1 }
@@ -348,6 +354,10 @@ main[data-screen=feed] { padding-top: 14px }
 #photo-editor-dialog .row.spread h2 { margin: 0 }
 #photo-editor-dialog .row.spread form { margin: 0 }
 #photo-editor-form { margin-top: 14px }
+.profile-photo-dialog { position: relative; width: min(96vw,900px); max-width: 96vw; max-height: 92dvh; padding: 42px 10px 10px; overflow: hidden; border: 0; border-radius: 18px; background: #17131f; }
+.profile-photo-dialog::backdrop { background: #111827d9; }
+.profile-photo-dialog img { display: block; max-width: 100%; max-height: calc(92dvh - 54px); margin: auto; object-fit: contain; }
+.profile-photo-close { position: absolute; top: 5px; right: 5px; z-index: 1; width: 36px; min-height: 36px; padding: 2px; border-radius: 50%; font-size: 24px; }
 .photo-crop-viewport { position: relative; width: min(100%,360px); aspect-ratio: 3 / 1; overflow: hidden; margin: 0 auto 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(120deg,#e3d4ff,#f5cce7); touch-action: none; user-select: none; cursor: grab }
 .photo-crop-viewport:active { cursor: grabbing }
 .photo-crop-viewport[data-kind="avatar"] { width: min(100%, 360px); aspect-ratio: 1; border-radius: 50% }
