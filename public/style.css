@@ -156,7 +156,8 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .conversation-header h2 { margin: 0; overflow-wrap: anywhere }
 .conversation-actions { display: flex; align-items: center; gap: 6px }
 .conversation-menu-trigger, .profile-menu-trigger { min-width: 42px; padding: 5px 9px; background: var(--accent-soft); color: var(--accent); font-size: 19px; letter-spacing: 2px; line-height: 1 }
-.call-button { white-space: nowrap }
+.call-button { display: grid; place-items: center; flex: none; width: 42px; min-width: 42px; height: 42px; min-height: 42px; padding: 9px; }
+.call-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .back-button { display: none; font-size: 25px; line-height: 1; padding: 6px 12px }
 .chatlog {
   flex: 1;
@@ -188,6 +189,8 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .message-actions > summary { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 8px; list-style: none; cursor: pointer; font-weight: 800; line-height: 1; background: #ffffffba; color: var(--ink); }
 .message-actions > summary::-webkit-details-marker { display: none }
 .message-action-menu { position: absolute; top: 27px; right: 0; display: grid; min-width: 150px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: white; color: var(--ink); box-shadow: 0 5px 18px #25144730; }
+.bubble:not(.mine) .message-action-menu { left: 0; right: auto; }
+.message-actions.open-up .message-action-menu { top: auto; bottom: 25px; }
 .message-action-menu button { background: white; color: var(--ink); text-align: left; white-space: nowrap; }
 .chat-form { gap: 7px; padding: 10px 13px; border-top: 1px solid var(--line) }
 .chat-form input[name="body"] { flex: 1; min-width: 0; margin: 0; }

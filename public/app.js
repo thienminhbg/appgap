@@ -682,7 +682,7 @@ function render() {
   } else if (page === 'chat') {
     const selected = person(peer);
     main.innerHTML = '<div class="messenger"><section class="inbox-panel"><h1>Tin nhắn</h1><div class="people" aria-label="Chọn người để nhắn"></div></section>'+
-      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><div class="conversation-actions"><button class="call-button" data-action="dial">Gọi thoại</button><button class="conversation-menu-trigger" data-action="conversation-menu" aria-label="Tùy chọn hội thoại">•••</button></div></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div class="chat-composer-dock"><div id="chat-attachment-preview" class="chat-attachment-preview" hidden></div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><button type="button" class="chat-tool" data-action="choose-chat-image" aria-label="Gửi ảnh" title="Gửi ảnh">▧</button><input id="chat-media-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden><button type="button" class="chat-tool record-button" data-action="record-audio" aria-label="Nhấn giữ để ghi âm và thả để gửi" title="Nhấn giữ để ghi âm, thả để gửi">🎙</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000"><button class="primary">Gửi</button></form></div></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
+      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><div class="conversation-actions"><button class="call-button" data-action="dial" aria-label="Gọi thoại" title="Gọi thoại"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 11.2 19a19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8 8.9a16 16 0 0 0 6 6l1.2-1.3a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.8 2.1z"/></svg></button><button class="conversation-menu-trigger" data-action="conversation-menu" aria-label="Tùy chọn hội thoại">•••</button></div></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div class="chat-composer-dock"><div id="chat-attachment-preview" class="chat-attachment-preview" hidden></div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><button type="button" class="chat-tool" data-action="choose-chat-image" aria-label="Gửi ảnh" title="Gửi ảnh">▧</button><input id="chat-media-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden><button type="button" class="chat-tool record-button" data-action="record-audio" aria-label="Nhấn giữ để ghi âm và thả để gửi" title="Nhấn giữ để ghi âm, thả để gửi">🎙</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000"><button class="primary">Gửi</button></form></div></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
   } else if (page === 'nearby') {
     main.innerHTML = '<h1>Quanh đây</h1><section class="card" id="nearby"></section>';
     void loadNearby();
@@ -1540,6 +1540,16 @@ main.addEventListener('scroll',event => {
     const log = event.target;
     chatStickToBottom = log.scrollHeight-log.scrollTop-log.clientHeight < 60;
   }
+},true);
+main.addEventListener('toggle',event => {
+  const details = event.target.closest?.('.message-actions');
+  if (!details || !details.open) return;
+  const log = details.closest('.chatlog');
+  const menu = details.querySelector('.message-action-menu');
+  if (!log || !menu) return;
+  const room = log.getBoundingClientRect();
+  const anchor = details.getBoundingClientRect();
+  details.classList.toggle('open-up',anchor.bottom+menu.scrollHeight>room.bottom-8);
 },true);
 nav.addEventListener('click',event => {
   const next = event.target.closest('[data-page]')?.dataset.page;
