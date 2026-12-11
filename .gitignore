@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.jks
+*.keystore
+*.apk
+Gap-local.zip

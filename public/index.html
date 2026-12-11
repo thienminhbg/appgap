@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf8ff">
+  <title>Gặp · Trò chuyện và kết bạn</title>
+  <link rel="stylesheet" href="/style.css?v=purple">
+  <script src="/app.js?v=purple" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="app-header"><a href="/" class="brand" aria-label="Gặp, trang chủ"><span class="brand-mark" aria-hidden="true">✦</span>gặp<span class="brand-dot">.</span></a><button id="identity" class="identity" data-action="my-profile" aria-label="Mở trang cá nhân" hidden></button></header>
+    <main id="main"></main>
+    <nav id="nav" aria-label="Điều hướng" hidden>
+      <button data-page="feed"><i class="nav-icon icon-feed" aria-hidden="true"></i><span>Bảng tin</span></button>
+      <button data-page="chat"><i class="nav-icon icon-chat" aria-hidden="true"></i><span>Tin nhắn</span></button>
+      <button data-page="profile"><i class="nav-icon icon-profile" aria-hidden="true"></i><span>Cá nhân</span></button>
+    </nav>
+    <p id="notice" role="status" hidden></p>
+    <section id="call" aria-label="Cuộc gọi" hidden></section>
+    <audio id="remote" autoplay></audio>
+  </div>
+</body>
+</html>
