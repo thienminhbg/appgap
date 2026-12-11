@@ -2,41 +2,60 @@ package vn.gap.app;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.media.AudioAttributes;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.Gravity;
 import android.webkit.PermissionRequest;
+import android.webkit.GeolocationPermissions;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.net.URI;
-import java.net.URISyntaxException;
+import java.util.ArrayList;
 
 public final class MainActivity extends Activity {
     private static final int MICROPHONE_REQUEST = 10;
+    private static final int IMAGE_PICKER = 11;
+    private static final int STARTUP_PERMISSIONS = 12;
+    private static final String MESSAGE_CHANNEL = "gap-messages";
+    private static final String OPEN_INBOX = "vn.gap.app.OPEN_INBOX";
+    private static final String DEFAULT_SERVER = "https://v2.snapfyp.pro";
     private static final int PURPLE = Color.rgb(84, 42, 176);
     private static final int INK = Color.rgb(36, 26, 59);
     private static final int CANVAS = Color.rgb(250, 248, 255);
 
     private FrameLayout content;
     private WebView browser;
-    private Uri endpoint;
+    private LinearLayout launchScreen;
+    private final Uri endpoint = Uri.parse(DEFAULT_SERVER);
     private PermissionRequest microphone;
+    private boolean askingForMicrophone;
+    private ValueCallback<Uri[]> photoSelection;
+    private WebMessagePort notificationPort;
+    private boolean resumed;
 
     @Override
     public void onCreate(Bundle saved) {
@@ -45,97 +64,28 @@ public final class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(CANVAS);
 
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(18), dp(6), dp(12), dp(6));
-        toolbar.setBackgroundColor(Color.WHITE);
-        TextView title = text("✦  Gặp", 21);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setTextColor(PURPLE);
-        toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button settings = new Button(this);
-        settings.setText("Máy chủ");
-        settings.setTextColor(PURPLE);
-        settings.setAllCaps(false);
-        settings.setOnClickListener(view -> showSettings());
-        toolbar.addView(settings);
-        root.addView(toolbar);
-
         content = new FrameLayout(this);
-        root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(content, new LinearLayout.LayoutParams(-1, -1));
         setContentView(root);
-        String savedAddress = getPreferences(MODE_PRIVATE).getString("address", "");
-        endpoint = parseEndpoint(savedAddress);
-        if (endpoint == null) {
-            showWelcome("Kết nối với Gặp", "Nhập địa chỉ máy chủ Gặp để mở bảng tin, tin nhắn và hồ sơ.");
-        } else {
-            openApp();
-        }
+        openApp();
+        requestStartupPermissions();
     }
 
-    private void showSettings() {
-        EditText address = new EditText(this);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setSingleLine(true);
-        address.setHint("https://… hoặc http://192.168.1.10:3000");
-        if (endpoint != null) address.setText(endpoint.toString());
-
-        LinearLayout field = new LinearLayout(this);
-        field.setPadding(dp(20), 0, dp(20), 0);
-        field.addView(address, new LinearLayout.LayoutParams(-1, -2));
-        AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle("Địa chỉ máy chủ Gặp")
-            .setMessage("Dùng HTTPS cho gọi thoại. Có thể dùng địa chỉ Wi-Fi nội bộ để thử nhắn tin và bảng tin.")
-            .setView(field)
-            .setNegativeButton("Hủy", null)
-            .setPositiveButton("Kết nối", null)
-            .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            .setOnClickListener(view -> {
-                Uri chosen = parseEndpoint(address.getText().toString());
-                if (chosen == null) {
-                    address.setError("Nhập URL HTTPS hoặc địa chỉ HTTP nội bộ hợp lệ.");
-                    return;
-                }
-                endpoint = chosen;
-                getPreferences(MODE_PRIVATE).edit().putString("address", chosen.toString()).apply();
-                dialog.dismiss();
-                openApp();
-            }));
-        dialog.show();
-    }
-
-    private static Uri parseEndpoint(String raw) {
-        try {
-            URI uri = new URI(raw.trim());
-            String host = uri.getHost();
-            String scheme = uri.getScheme();
-            int port = uri.getPort();
-            if (host == null || uri.getUserInfo() != null || port == 0 || port > 65535) return null;
-            if (!"https".equalsIgnoreCase(scheme) &&
-                !("http".equalsIgnoreCase(scheme) && localHost(host))) return null;
-            // The web app and its API live at the origin root.
-            return Uri.parse(new URI(scheme.toLowerCase(java.util.Locale.ROOT),
-                null, host, port, "/", null, null).toString());
-        } catch (URISyntaxException error) {
-            return null;
+    private void requestStartupPermissions() {
+        if (getPreferences(MODE_PRIVATE).getBoolean("startup_permissions_requested",false)) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("startup_permissions_requested",true).apply();
+        ArrayList<String> missing = new ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.RECORD_AUDIO);
+            askingForMicrophone = true;
         }
-    }
-
-    private static boolean localHost(String host) {
-        if (host.equalsIgnoreCase("localhost") || host.equals("[::1]")) return true;
-        String[] parts = host.split("\\.");
-        if (parts.length != 4) return false;
-        try {
-            for (String part : parts) {
-                if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) return false;
-            }
-            int first = Integer.parseInt(parts[0]), second = Integer.parseInt(parts[1]);
-            return first == 10 || first == 127 || (first == 192 && second == 168)
-                || (first == 172 && second >= 16 && second <= 31);
-        } catch (NumberFormatException error) {
-            return false;
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!missing.isEmpty()) requestPermissions(missing.toArray(new String[0]),STARTUP_PERMISSIONS);
     }
 
     private void openApp() {
@@ -146,7 +96,21 @@ public final class MainActivity extends Activity {
         browser.getSettings().setDomStorageEnabled(true);
         browser.getSettings().setAllowFileAccess(false);
         browser.getSettings().setAllowContentAccess(false);
+        browser.getSettings().setMediaPlaybackRequiresUserGesture(false);
         browser.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                if (view == browser && launchScreen != null) {
+                    content.removeView(launchScreen);
+                    launchScreen = null;
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (view == browser && url != null && sameOrigin(Uri.parse(url))) registerNotifications(view);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !sameOrigin(request.getUrl());
@@ -163,7 +127,7 @@ public final class MainActivity extends Activity {
                 if (response.getStatusCode() == 401 || response.getStatusCode() == 403) {
                     view.post(() -> {
                         if (view == browser) showWelcome("Máy chủ yêu cầu quyền truy cập",
-                            "Hãy nhập địa chỉ máy chủ Gặp mà ứng dụng Android có thể truy cập.");
+                            "Vui lòng thử lại sau.");
                     });
                 } else if (response.getStatusCode() >= 400) {
                     showConnectionError();
@@ -172,14 +136,41 @@ public final class MainActivity extends Activity {
         });
         browser.setWebChromeClient(new WebChromeClient() {
             @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                callback.invoke(origin,sameOrigin(Uri.parse(origin)) &&
+                    checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED,false);
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (view != browser || view.getUrl() == null || !sameOrigin(Uri.parse(view.getUrl()))) return false;
+                if (photoSelection != null) photoSelection.onReceiveValue(null);
+                photoSelection = callback;
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png","image/webp"});
+                try {
+                    startActivityForResult(picker, IMAGE_PICKER);
+                } catch (ActivityNotFoundException error) {
+                    photoSelection.onReceiveValue(null);
+                    photoSelection = null;
+                }
+                return true;
+            }
+
+            @Override
             public void onPermissionRequest(PermissionRequest request) {
-                if (!sameOrigin(request.getOrigin()) || microphone != null ||
+                if (!sameOrigin(request.getOrigin()) || microphone != null || askingForMicrophone ||
                     !java.util.Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
                     request.deny();
-                } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    allowMicrophone(request);
+                    return;
+                }
+                microphone = request;
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    completeMicrophoneRequest();
                 } else {
-                    microphone = request;
+                    askingForMicrophone = true;
                     requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE_REQUEST);
                 }
             }
@@ -190,7 +181,82 @@ public final class MainActivity extends Activity {
             }
         });
         content.addView(browser, new FrameLayout.LayoutParams(-1, -1));
-        browser.loadUrl(endpoint.toString());
+        launchScreen = new LinearLayout(this);
+        launchScreen.setOrientation(LinearLayout.VERTICAL);
+        launchScreen.setGravity(Gravity.CENTER);
+        launchScreen.setPadding(dp(24),dp(24),dp(24),dp(24));
+        launchScreen.setBackgroundColor(CANVAS);
+        ImageView photo = new ImageView(this);
+        photo.setImageResource(R.drawable.welcome);
+        photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        launchScreen.addView(photo,new LinearLayout.LayoutParams(-1,dp(210)));
+        TextView brand = text("Gặp", 30);
+        brand.setTypeface(null,Typeface.BOLD);
+        brand.setTextColor(PURPLE);
+        brand.setPadding(0,dp(14),0,0);
+        launchScreen.addView(brand);
+        content.addView(launchScreen,new FrameLayout.LayoutParams(-1,-1));
+        browser.loadUrl(OPEN_INBOX.equals(getIntent().getAction()) ? inboxUrl() : endpoint.toString());
+    }
+
+    private String inboxUrl() {
+        return endpoint.buildUpon().appendQueryParameter("inbox","1").build().toString();
+    }
+
+    private void registerNotifications(WebView view) {
+        if (notificationPort != null) notificationPort.close();
+        WebMessagePort[] ports = view.createWebMessageChannel();
+        notificationPort = ports[0];
+        notificationPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override
+            public void onMessage(WebMessagePort port, WebMessage message) {
+                if (port == notificationPort && !resumed && "new-message".equals(message.getData())) {
+                    showMessageNotification();
+                }
+            }
+        });
+        view.postWebMessage(new WebMessage("gap-notification-channel",new WebMessagePort[]{ports[1]}),endpoint);
+    }
+
+    private void showMessageNotification() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null || (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled())) return;
+        Uri sound = Uri.parse("android.resource://"+getPackageName()+"/"+R.raw.gap_message);
+        Notification.Builder notification;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(MESSAGE_CHANNEL,"Tin nhắn Gặp",NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setSound(sound,new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+            manager.createNotificationChannel(channel);
+            notification = new Notification.Builder(this,MESSAGE_CHANNEL);
+        } else {
+            notification = new Notification.Builder(this).setSound(sound);
+        }
+        Intent inbox = new Intent(this,MainActivity.class).setAction(OPEN_INBOX)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent open = PendingIntent.getActivity(this,0,inbox,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        manager.notify(1,notification.setSmallIcon(R.drawable.message_notification).setContentTitle("Gặp")
+            .setContentText("Bạn có tin nhắn mới").setContentIntent(open).setAutoCancel(true).build());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (browser != null && OPEN_INBOX.equals(intent.getAction())) browser.loadUrl(inboxUrl());
     }
 
     private int port(Uri origin) {
@@ -199,34 +265,52 @@ public final class MainActivity extends Activity {
     }
 
     private boolean sameOrigin(Uri origin) {
-        return endpoint != null && origin != null &&
+        return origin != null &&
             endpoint.getScheme().equalsIgnoreCase(origin.getScheme()) &&
             endpoint.getHost().equalsIgnoreCase(origin.getHost()) && port(endpoint) == port(origin);
     }
 
-    private void allowMicrophone(PermissionRequest request) {
-        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+    private void completeMicrophoneRequest() {
+        if (microphone == null || askingForMicrophone || !hasWindowFocus()) return;
+        PermissionRequest request = microphone;
+        microphone = null;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            && sameOrigin(request.getOrigin())) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        } else {
+            request.deny();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) completeMicrophoneRequest();
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code != MICROPHONE_REQUEST || microphone == null) return;
-        PermissionRequest request = microphone;
-        microphone = null;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
-            && sameOrigin(request.getOrigin())) {
-            allowMicrophone(request);
-        } else {
-            request.deny();
-        }
+        if (code != MICROPHONE_REQUEST && code != STARTUP_PERMISSIONS) return;
+        askingForMicrophone = false;
+        completeMicrophoneRequest();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != IMAGE_PICKER || photoSelection == null) return;
+        ValueCallback<Uri[]> callback = photoSelection;
+        photoSelection = null;
+        Uri selected = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        callback.onReceiveValue(selected != null && "content".equals(selected.getScheme()) ? new Uri[]{selected} : null);
     }
 
     private void showConnectionError() {
         WebView failed = browser;
         failed.post(() -> {
             if (browser == failed) showWelcome("Chưa kết nối được",
-                "Kiểm tra địa chỉ máy chủ và mạng Wi-Fi, sau đó thử lại.");
+                "Kiểm tra kết nối Internet, sau đó thử lại.");
         });
     }
 
@@ -247,20 +331,13 @@ public final class MainActivity extends Activity {
         info.setGravity(Gravity.CENTER);
         info.setPadding(0, dp(12), 0, dp(18));
         panel.addView(info);
-        Button configure = new Button(this);
-        configure.setAllCaps(false);
-        configure.setText("Nhập địa chỉ máy chủ");
-        configure.setBackgroundTintList(ColorStateList.valueOf(PURPLE));
-        configure.setTextColor(Color.WHITE);
-        configure.setOnClickListener(view -> showSettings());
-        panel.addView(configure);
-        if (endpoint != null) {
-            Button retry = new Button(this);
-            retry.setText("Thử lại");
-            retry.setAllCaps(false);
-            retry.setOnClickListener(view -> openApp());
-            panel.addView(retry);
-        }
+        Button retry = new Button(this);
+        retry.setAllCaps(false);
+        retry.setText("Thử lại");
+        retry.setBackgroundTintList(ColorStateList.valueOf(PURPLE));
+        retry.setTextColor(Color.WHITE);
+        retry.setOnClickListener(view -> openApp());
+        panel.addView(retry);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
         content.addView(panel, position);
     }
@@ -278,11 +355,20 @@ public final class MainActivity extends Activity {
     }
 
     private void removeBrowser() {
+        if (notificationPort != null) {
+            notificationPort.close();
+            notificationPort = null;
+        }
+        if (photoSelection != null) {
+            photoSelection.onReceiveValue(null);
+            photoSelection = null;
+        }
         if (microphone != null) {
             microphone.deny();
             microphone = null;
         }
         content.removeAllViews();
+        launchScreen = null;
         if (browser != null) {
             browser.destroy();
             browser = null;

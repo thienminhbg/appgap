@@ -13,12 +13,12 @@ mkdir -p "$work/classes" "$work/dex"
 
 "$tools/aapt2" compile --dir "$here/res" -o "$work/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$here/AndroidManifest.xml" \
-  -o "$work/unsigned.apk" "$work/resources.zip"
-source="$here/src/vn/gap/app/MainActivity.java"
+  --java "$work/generated" -o "$work/unsigned.apk" "$work/resources.zip"
+sources=("$here/src/vn/gap/app/MainActivity.java" "$work/generated/vn/gap/app/R.java")
 if [[ -n "${ECJ_JAR:-}" ]]; then
-  java -jar "$ECJ_JAR" -8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "$source"
+  java -jar "$ECJ_JAR" -8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "${sources[@]}"
 else
-  javac --release 8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "$source"
+  javac --release 8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" "${sources[@]}"
 fi
 find "$work/classes" -name '*.class' -print0 |
   xargs -0 "$tools/d8" --min-api 23 --lib "$platform" --output "$work/dex"

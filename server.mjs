@@ -11,11 +11,21 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS likes (post INTEGER, author TEXT, PRIMARY KEY (post,author));
   CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY, post INTEGER, author TEXT, body TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS read_positions (reader TEXT, peer TEXT, message INTEGER, PRIMARY KEY (reader,peer));
+  CREATE TABLE IF NOT EXISTS delivery_positions (recipient TEXT, peer TEXT, message INTEGER, PRIMARY KEY (recipient,peer));
+  CREATE TABLE IF NOT EXISTS profile_activity (profile TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS typing_status (sender TEXT PRIMARY KEY, recipient TEXT, until INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS nearby_locations (
+    profile TEXT PRIMARY KEY, latitude REAL NOT NULL, longitude REAL NOT NULL, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS profile_photos (
+    profile TEXT, kind TEXT, version TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY (profile,kind)
+  );
   CREATE INDEX IF NOT EXISTS messages_pair ON messages(sender,recipient,id);
+  CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient,id);
   CREATE INDEX IF NOT EXISTS comments_post ON comments(post,id);
   CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
 `);
-const assets = new Map([['/', ['index.html', 'text/html']], ['/style.css', ['style.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']]]);
+const assets = new Map([['/', ['index.html', 'text/html']], ['/style.css', ['style.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']], ['/welcome.webp', ['welcome.webp', 'image/webp']]]);
 const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
 if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
   iceServers.push({
@@ -24,9 +34,46 @@ if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDEN
     credential: process.env.TURN_CREDENTIAL
   });
 }
-const profiles = db.prepare('SELECT id,name,bio FROM profiles ORDER BY name');
-const userForToken = db.prepare('SELECT id,name,bio FROM profiles WHERE token=?');
-const publicProfile = db.prepare('SELECT id,name,bio FROM profiles WHERE id=?');
+const profileFields = `profiles.id,name,bio,
+  (SELECT version FROM profile_photos WHERE profile=profiles.id AND kind='avatar') AS avatar,
+  (SELECT version FROM profile_photos WHERE profile=profiles.id AND kind='cover') AS cover`;
+const profiles = db.prepare(`SELECT ${profileFields},COALESCE(profile_activity.at>=?,0) AS active
+  FROM profiles LEFT JOIN profile_activity ON profile_activity.profile=profiles.id ORDER BY name`);
+const userForToken = db.prepare(`SELECT ${profileFields} FROM profiles WHERE token=?`);
+const publicProfile = db.prepare(`SELECT ${profileFields} FROM profiles WHERE id=?`);
+const photoByVersion = db.prepare('SELECT data FROM profile_photos WHERE profile=? AND kind=? AND version=?');
+const savePhoto = db.prepare(`INSERT INTO profile_photos VALUES (?,?,?,?)
+  ON CONFLICT (profile,kind) DO UPDATE SET version=excluded.version,data=excluded.data`);
+const touchActivity = db.prepare(`INSERT INTO profile_activity VALUES (?,?)
+  ON CONFLICT (profile) DO UPDATE SET at=excluded.at WHERE profile_activity.at<excluded.at-15000`);
+const isIncoming = db.prepare('SELECT 1 FROM messages WHERE id=? AND sender=? AND recipient=?');
+const markDelivered = db.prepare(`INSERT INTO delivery_positions VALUES (?,?,?)
+  ON CONFLICT (recipient,peer) DO UPDATE SET message=MAX(message,excluded.message)`);
+const postFields = `posts.*,profiles.name,
+  (SELECT COUNT(*) FROM likes WHERE post=posts.id) AS likes,
+  (SELECT COUNT(*) FROM comments WHERE post=posts.id) AS comments,
+  EXISTS(SELECT 1 FROM likes WHERE post=posts.id AND author=?) AS liked`;
+const postSource = 'FROM posts JOIN profiles ON author=profiles.id';
+const feedPosts = db.prepare(`SELECT ${postFields} ${postSource} ORDER BY posts.id DESC LIMIT 100`);
+const profilePosts = db.prepare(`SELECT ${postFields} ${postSource}
+  WHERE posts.author=? ORDER BY posts.id DESC LIMIT 100`);
+const sharedPost = db.prepare(`SELECT ${postFields} ${postSource} WHERE posts.id=?`);
+const typingTo = db.prepare('SELECT 1 FROM typing_status WHERE sender=? AND recipient=? AND until>?');
+const setTyping = db.prepare(`INSERT INTO typing_status VALUES (?,?,?)
+  ON CONFLICT (sender) DO UPDATE SET recipient=excluded.recipient,until=excluded.until`);
+const clearTyping = db.prepare('DELETE FROM typing_status WHERE sender=? AND recipient=?');
+const nearbyLocation = db.prepare('SELECT latitude,longitude FROM nearby_locations WHERE profile=? AND expires>?');
+const nearbyPeople = db.prepare('SELECT * FROM nearby_locations WHERE profile<>? AND expires>?');
+const deleteExpiredLocations = db.prepare('DELETE FROM nearby_locations WHERE expires<=?');
+deleteExpiredLocations.run(Date.now());
+setInterval(() => deleteExpiredLocations.run(Date.now()),60000).unref();
+function approximateDistance(a,b) {
+  const radians = Math.PI/180;
+  const latitude = (b.latitude-a.latitude)*radians;
+  const longitude = (b.longitude-a.longitude)*radians;
+  const chord = Math.sin(latitude/2)**2 + Math.cos(a.latitude*radians)*Math.cos(b.latitude*radians)*Math.sin(longitude/2)**2;
+  return 12742*Math.asin(Math.min(1,Math.sqrt(chord)));
+}
 const json = (res, status, value) => {
   res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
   res.end(JSON.stringify(value));
@@ -41,17 +88,39 @@ async function readBody(req) {
   return JSON.parse(body);
 }
 
+async function readPhoto(req, limit) {
+  if (Number(req.headers['content-length']) > limit) return null;
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({destroyOnReturn:false})) {
+    size += chunk.length;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks,size);
+}
+
 createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
   try {
     if (req.method === 'GET' && assets.has(path)) {
       const [file, type] = assets.get(path);
-      res.writeHead(200, {'Content-Type':type+'; charset=utf-8'});
+      res.writeHead(200, {'Content-Type':type.startsWith('text/') ? type+'; charset=utf-8' : type});
       return res.end(await readFile(new URL('./public/'+file, import.meta.url)));
     }
     const post = req.method === 'POST';
     const get = req.method === 'GET';
+    const photo = get && /^\/media\/profile\/([a-f0-9-]{36})\/(avatar|cover)\/([a-f0-9-]{36})$/.exec(path);
+    if (photo) {
+      const image = photoByVersion.get(photo[1],photo[2],photo[3]);
+      if (!image) return json(res,404,{error:'Không tìm thấy ảnh.'});
+      res.writeHead(200,{
+        'Content-Type':'image/jpeg','X-Content-Type-Options':'nosniff',
+        'Cache-Control':'private, max-age=3600','Content-Length':image.data.length
+      });
+      return res.end(image.data);
+    }
     if (post && path === '/api/join') {
       const name = clean((await readBody(req)).name,40);
       if (!name) return json(res,400,{error:'Nhập tên hiển thị.'});
@@ -62,6 +131,35 @@ createServer(async (req, res) => {
     if (!path.startsWith('/api/')) return json(res,404,{error:'Không tìm thấy.'});
     const me = userForToken.get(req.headers.authorization?.replace(/^Bearer /,'') || '');
     if (!me) return json(res,401,{error:'Phiên đăng nhập đã hết.'});
+    const now = Date.now();
+    if (get && path === '/api/nearby') {
+      const location = nearbyLocation.get(me.id,now);
+      if (!location) return json(res,200,{enabled:false,people:[]});
+      const people = nearbyPeople.all(me.id,now)
+        .map(other => ({id:other.profile,distance:approximateDistance(location,other)}))
+        .filter(other => other.distance<=25)
+        .sort((a,b) => a.distance-b.distance)
+        .slice(0,50)
+        .map(other => ({id:other.id,band:other.distance<5?'Dưới 5 km':other.distance<10?'Khoảng 5–10 km':'Khoảng 10–25 km'}));
+      return json(res,200,{enabled:true,people});
+    }
+    if (req.method === 'PUT' && path === '/api/profile-photo') {
+      const kind = url.searchParams.get('kind');
+      if ((kind !== 'avatar' && kind !== 'cover') || req.headers['content-type'] !== 'image/jpeg') {
+        return json(res,400,{error:'Định dạng ảnh không hợp lệ.'});
+      }
+      const data = await readPhoto(req,kind === 'avatar' ? 512*1024 : 1024*1024);
+      if (!data) {
+        req.resume();
+        return json(res,413,{error:'Ảnh quá lớn. Hãy chọn ảnh nhỏ hơn.'});
+      }
+      if (data.length < 10 || data.subarray(0,3).toString('hex') !== 'ffd8ff' ||
+          data.subarray(-2).toString('hex') !== 'ffd9') {
+        return json(res,400,{error:'Không đọc được ảnh JPEG.'});
+      }
+      savePhoto.run(me.id,kind,randomUUID(),data);
+      return json(res,200,{me:publicProfile.get(me.id)});
+    }
     if (get && path === '/api/comments') {
       const id = Number(url.searchParams.get('id'));
       const comments = db.prepare(`SELECT * FROM (
@@ -73,8 +171,12 @@ createServer(async (req, res) => {
     if (get && path === '/api/state') {
       const peer = url.searchParams.get('peer') || '';
       const after = Number(url.searchParams.get('after')) || 0;
+      const profile = url.searchParams.get('profile');
+      const postId = Number(url.searchParams.get('post'));
+      if (url.searchParams.get('active') === '1') touchActivity.run(me.id,now);
       return json(res,200,{
-        me, iceServers, people:profiles.all(),
+        me, iceServers, people:profiles.all(now-45000),
+        typing:Boolean(typingTo.get(peer,me.id,now)),
         inbox:db.prepare(`WITH activity AS (
           SELECT id, recipient AS peer, body, 0 AS incoming FROM messages WHERE sender=?
           UNION ALL
@@ -82,23 +184,31 @@ createServer(async (req, res) => {
         ), ranked AS (
           SELECT activity.*, ROW_NUMBER() OVER (PARTITION BY activity.peer ORDER BY id DESC) AS position,
             SUM(CASE WHEN incoming=1 AND id>COALESCE(read_positions.message,0) THEN 1 ELSE 0 END)
-              OVER (PARTITION BY activity.peer) AS unread
+              OVER (PARTITION BY activity.peer) AS unread,
+            MAX(CASE WHEN incoming=1 THEN id ELSE 0 END) OVER (PARTITION BY activity.peer) AS latestIncoming,
+            MAX(COALESCE(read_positions.message,0),COALESCE(delivery_positions.message,0)) AS delivered
           FROM activity LEFT JOIN read_positions ON read_positions.reader=? AND read_positions.peer=activity.peer
+          LEFT JOIN delivery_positions ON delivery_positions.recipient=? AND delivery_positions.peer=activity.peer
         )
-        SELECT peer,body,unread FROM ranked WHERE position=1 ORDER BY id DESC`).all(me.id,me.id,me.id),
-        messages:db.prepare(`SELECT * FROM (SELECT * FROM messages WHERE
-          (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY id DESC LIMIT 100) ORDER BY id`).all(me.id,peer,peer,me.id),
-        posts:db.prepare(`SELECT posts.*,profiles.name,
-          (SELECT COUNT(*) FROM likes WHERE post=posts.id) AS likes,
-          (SELECT COUNT(*) FROM comments WHERE post=posts.id) AS comments,
-          EXISTS(SELECT 1 FROM likes WHERE post=posts.id AND author=?) AS liked
-          FROM posts JOIN profiles ON author=profiles.id ORDER BY posts.id DESC LIMIT 100`).all(me.id),
-        signals:db.prepare('SELECT * FROM signals WHERE recipient=? AND id>? AND at>? ORDER BY id LIMIT 100').all(me.id,after,Date.now()-90000)
+        SELECT peer,body,unread,latestIncoming,delivered FROM ranked WHERE position=1 ORDER BY id DESC`).all(me.id,me.id,me.id,me.id),
+        messages:db.prepare(`SELECT recent.*, CASE
+          WHEN recent.id<=read_positions.message THEN 'seen'
+          WHEN recent.id<=delivery_positions.message THEN 'delivered'
+          ELSE 'sent'
+          END AS receipt
+          FROM (SELECT * FROM messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)
+            ORDER BY id DESC LIMIT 100) AS recent
+          LEFT JOIN read_positions ON read_positions.reader=recent.recipient AND read_positions.peer=recent.sender
+          LEFT JOIN delivery_positions ON delivery_positions.recipient=recent.recipient AND delivery_positions.peer=recent.sender
+          ORDER BY recent.id`).all(me.id,peer,peer,me.id),
+        posts:feedPosts.all(me.id),
+        wall:profile ? profilePosts.all(me.id,profile) : [],
+        shared:postId>0 && Number.isSafeInteger(postId) ? sharedPost.get(me.id,postId) || null : null,
+        signals:db.prepare('SELECT * FROM signals WHERE recipient=? AND id>? AND at>? ORDER BY id LIMIT 100').all(me.id,after,now-90000)
       });
     }
     if (!post) return json(res,404,{error:'Không tìm thấy.'});
     const body = await readBody(req);
-    const now = Date.now();
     if (path === '/api/profile') {
       const name = clean(body.name,40);
       if (!name) return json(res,400,{error:'Nhập tên hiển thị.'});
@@ -110,10 +220,44 @@ createServer(async (req, res) => {
       else {
         if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to)) return json(res,400,{error:'Người nhận không hợp lệ.'});
         db.prepare('INSERT INTO messages (sender,recipient,body,at) VALUES (?,?,?,?)').run(me.id,body.to,content,now);
+        clearTyping.run(me.id,body.to);
+      }
+    } else if (path === '/api/nearby') {
+      if (body.enabled === false) {
+        db.prepare('DELETE FROM nearby_locations WHERE profile=?').run(me.id);
+      } else {
+        if (body.enabled !== true || !Number.isFinite(body.latitude) || !Number.isFinite(body.longitude) ||
+            Math.abs(body.latitude)>90 || Math.abs(body.longitude)>180) {
+          return json(res,400,{error:'Vị trí không hợp lệ.'});
+        }
+        db.prepare(`INSERT INTO nearby_locations VALUES (?,?,?,?)
+          ON CONFLICT (profile) DO UPDATE SET latitude=excluded.latitude,longitude=excluded.longitude,expires=excluded.expires`)
+          .run(me.id,Math.round(body.latitude*50)/50,Math.round(body.longitude*50)/50,now+86400000);
+      }
+    } else if (path === '/api/typing') {
+      if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to)) {
+        return json(res,400,{error:'Người nhận không hợp lệ.'});
+      }
+      if (body.active === true) setTyping.run(me.id,body.to,now+4500);
+      else clearTyping.run(me.id,body.to);
+    } else if (path === '/api/delivered') {
+      const receipts = body.messages;
+      if (!Array.isArray(receipts) || receipts.length > 100 || receipts.some(receipt =>
+        typeof receipt?.peer !== 'string' || !Number.isSafeInteger(receipt.id) ||
+        !isIncoming.get(receipt.id,receipt.peer,me.id))) {
+        return json(res,400,{error:'Tin nhắn không hợp lệ.'});
+      }
+      db.exec('BEGIN');
+      try {
+        for (const receipt of receipts) markDelivered.run(me.id,receipt.peer,receipt.id);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
       }
     } else if (path === '/api/read') {
       if (typeof body.peer !== 'string' || !Number.isSafeInteger(body.id) ||
-          !db.prepare('SELECT 1 FROM messages WHERE id=? AND sender=? AND recipient=?').get(body.id,body.peer,me.id)) {
+          !isIncoming.get(body.id,body.peer,me.id)) {
         return json(res,400,{error:'Tin nhắn không hợp lệ.'});
       }
       db.prepare(`INSERT INTO read_positions VALUES (?,?,?)

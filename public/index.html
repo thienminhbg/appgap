@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#faf8ff">
   <title>Gặp · Trò chuyện và kết bạn</title>
-  <link rel="stylesheet" href="/style.css?v=purple">
-  <script src="/app.js?v=purple" defer></script>
+  <link rel="stylesheet" href="/style.css?v=3">
+  <script src="/app.js?v=3" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -14,10 +14,15 @@
     <main id="main"></main>
     <nav id="nav" aria-label="Điều hướng" hidden>
       <button data-page="feed"><i class="nav-icon icon-feed" aria-hidden="true"></i><span>Bảng tin</span></button>
-      <button data-page="chat"><i class="nav-icon icon-chat" aria-hidden="true"></i><span>Tin nhắn</span></button>
+      <button data-page="chat"><i class="nav-icon icon-chat" aria-hidden="true"></i><span>Tin nhắn</span><span id="unread-badge" class="unread" hidden></span></button>
+      <button data-page="nearby"><i class="nav-icon icon-nearby" aria-hidden="true"></i><span>Quanh đây</span></button>
       <button data-page="profile"><i class="nav-icon icon-profile" aria-hidden="true"></i><span>Cá nhân</span></button>
     </nav>
     <p id="notice" role="status" hidden></p>
+    <aside id="message-notice" aria-label="Thông báo tin nhắn mới" hidden>
+      <button data-action="open-notice"></button>
+      <button data-action="dismiss-notice" aria-label="Đóng thông báo">×</button>
+    </aside>
     <section id="call" aria-label="Cuộc gọi" hidden></section>
     <audio id="remote" autoplay></audio>
   </div>

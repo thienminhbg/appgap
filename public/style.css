@@ -137,22 +137,9 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
   margin-bottom: 16px;
   border-radius: 24px;
   color: white;
-  background: radial-gradient(ellipse at 105% -35%, #d65ba8, transparent 65%), linear-gradient(112deg,#5025ad,#7735c5 68%,#953ba7);
+  background: linear-gradient(90deg,#47208b 2%,#5d2da5e8 27%,#5d2da534 68%), url("/welcome.webp") center 39% / cover;
 }
 .feed-banner h1 { margin: 0; z-index: 1 }
-.feed-banner::before, .feed-banner::after {
-  content: "";
-  position: absolute;
-  right: -24px;
-  top: -33px;
-  width: 181px;
-  height: 145px;
-  border: 1px solid #ffffff60;
-  border-radius: 46%;
-  transform: rotate(-25deg);
-}
-.feed-banner::after { right: 17px; top: 3px; width: 139px; height: 123px; }
-.feed-banner > span { position: absolute; right: 44px; top: 9px; color: #ffe1f5; font-size: 55px; line-height: 1; }
 .post-copy { margin-top: 12px; white-space: pre-wrap }
 .post-action { background: #f5effa; }
 .post-action[aria-pressed="true"] { color: #a22964; background: #fce0f0; }
@@ -228,3 +215,33 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
   .chatlog { min-height: 160px; max-height: 58dvh }
   .chat-form { position: sticky; bottom: 61px }
 }
+
+.avatar { overflow: hidden }
+.avatar img, .profile-cover img { width: 100%; height: 100%; object-fit: cover; display: block }
+.profile-link { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; background: transparent; text-align: left }
+.profile-link span:last-child { min-width: 0 }
+.profile-link small, .receipt { display: block; font-size: .75rem }
+.receipt { text-align: right; color: #f1e6ff; margin-top: 2px }
+.thread-avatar { position: relative; flex: none }
+.presence-dot { position: absolute; bottom: 0; right: 0; width: 13px; height: 13px; border: 2px solid white; border-radius: 50%; background: #1a954f }
+nav button[data-page=chat] { position: relative }
+nav #unread-badge { position: absolute; top: 0; left: calc(50% + 9px); margin: 0 }
+#message-notice { position: fixed; top: calc(16px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); z-index: 4; display: flex; gap: 5px; padding: 4px; border-radius: 16px; background: white; box-shadow: 0 10px 35px #33204b26 }
+#message-notice button { text-align: left; overflow-wrap: anywhere }
+.post-actions, .emoji-panel { display: flex; flex-wrap: wrap; gap: 6px }
+.post-actions button { padding-inline: 10px }
+.profile-wall { margin-top: 18px }
+.emoji-panel { padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--line) }
+.emoji-panel button { padding: 5px 9px; min-height: 36px; background: var(--canvas) }
+.emoji-toggle { padding: 5px 10px; font-size: 20px }
+.typing-status { margin: 0; padding: 4px 14px; font-size: .8rem; color: var(--muted) }
+.typing-status:empty { display: none }
+.sound-control { display: flex; align-items: center; gap: 8px; margin: 0 }
+.sound-control input { width: auto; margin: 0; accent-color: var(--accent) }
+.welcome { padding: 0; overflow: hidden }
+.welcome > img { display: block; width: 100%; max-height: 340px; aspect-ratio: 3 / 2; object-fit: cover }
+.welcome-copy { padding: 22px 24px }
+.icon-nearby { width: 14px; height: 14px; border: 1.7px solid currentColor; border-radius: 50% 50% 50% 1px; transform: rotate(-45deg); margin-bottom: 2px }
+.icon-nearby::after { content: ""; position: absolute; inset: 3px; border: 1px solid currentColor; border-radius: 50% }
+.nearby-people { margin-top: 12px }
+.nearby-people button { padding: 8px 0 }
