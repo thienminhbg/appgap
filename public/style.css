@@ -191,7 +191,7 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .message-action-menu { position: absolute; top: 27px; right: 0; display: grid; min-width: 150px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: white; color: var(--ink); box-shadow: 0 5px 18px #25144730; }
 .bubble:not(.mine) .message-action-menu { left: 0; right: auto; }
 .message-actions.open-up .message-action-menu { top: auto; bottom: 25px; }
-.message-action-menu button { background: white; color: var(--ink); text-align: left; white-space: nowrap; }
+.message-action-menu button { display: block; width: 100%; min-height: 40px; padding: 8px 10px; border-radius: 8px; background: #fff !important; color: #241a3b !important; text-align: left; white-space: nowrap; font-size: 14px; font-weight: 650; line-height: 1.35; opacity: 1; visibility: visible; }
 .chat-form { gap: 7px; padding: 10px 13px; border-top: 1px solid var(--line) }
 .chat-form input[name="body"] { flex: 1; min-width: 0; margin: 0; }
 .chat-tool { flex: none; width: 42px; min-width: 42px; height: 42px; padding: 5px; font-size: 20px; }

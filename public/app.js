@@ -760,7 +760,8 @@ function update() {
         (mine && !recalled?'<small class="receipt">'+(receipts[message.receipt] || receipts.sent)+'</small>':'')+'</div>';
     }).join('') || '<p class="muted">Chưa có tin nhắn hoặc cuộc gọi.</p>';
     const chatLog = main.querySelector('.chatlog');
-    if (!chatLog || ![...chatLog.querySelectorAll('.chat-audio-source')].some(audio => !audio.paused || audio.dataset.userPlayPending==='true')) patch('.chatlog',chatLogHtml);
+    const menuIsOpen = Boolean(chatLog?.querySelector('.message-actions[open]'));
+    if (!menuIsOpen && (!chatLog || ![...chatLog.querySelectorAll('.chat-audio-source')].some(audio => !audio.paused || audio.dataset.userPlayPending==='true'))) patch('.chatlog',chatLogHtml);
     observeChatMedia();
   }
 }
@@ -1550,6 +1551,10 @@ main.addEventListener('toggle',event => {
   const room = log.getBoundingClientRect();
   const anchor = details.getBoundingClientRect();
   details.classList.toggle('open-up',anchor.bottom+menu.scrollHeight>room.bottom-8);
+},true);
+main.addEventListener('toggle',event => {
+  const details = event.target.closest?.('.message-actions');
+  if (details && !details.open) void refresh();
 },true);
 nav.addEventListener('click',event => {
   const next = event.target.closest('[data-page]')?.dataset.page;
