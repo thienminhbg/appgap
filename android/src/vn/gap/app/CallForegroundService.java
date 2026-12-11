@@ -30,10 +30,10 @@ import java.util.concurrent.TimeUnit;
 public final class CallForegroundService extends Service {
     private static final String PREFS = "gap-background-session";
     private static final String CHANNEL = "gap-background-connection";
-    private static final String CALL_CHANNEL = "gap-messages-call-v4-sound";
-    private static final String CALL_SILENT_CHANNEL = "gap-messages-call-v4-silent";
-    private static final String MESSAGE_CHANNEL = "gap-messages-message-v4-sound";
-    private static final String MESSAGE_SILENT_CHANNEL = "gap-messages-message-v4-silent";
+    private static final String CALL_CHANNEL = "gap-messages-call-v5-sound";
+    private static final String CALL_SILENT_CHANNEL = "gap-messages-call-v5-silent";
+    private static final String MESSAGE_CHANNEL = "gap-messages-message-v5-sound";
+    private static final String MESSAGE_SILENT_CHANNEL = "gap-messages-message-v5-silent";
     private static final int FOREGROUND_ID = 7;
     private static final int CALL_ID = 2;
     private static final int MESSAGE_ID = 1;
@@ -125,7 +125,7 @@ public final class CallForegroundService extends Service {
             NotificationChannel silentCalls = new NotificationChannel(CALL_SILENT_CHANNEL,"Cuộc gọi đến (im lặng)",NotificationManager.IMPORTANCE_HIGH);
             silentCalls.setSound(null,null);
             manager.createNotificationChannel(silentCalls);
-            NotificationChannel messages = new NotificationChannel(MESSAGE_CHANNEL,"Tin nhắn Gặp",NotificationManager.IMPORTANCE_DEFAULT);
+            NotificationChannel messages = new NotificationChannel(MESSAGE_CHANNEL,"Tin nhắn Gặp",NotificationManager.IMPORTANCE_HIGH);
             messages.setSound(Uri.parse("android.resource://"+getPackageName()+"/"+R.raw.new_message),
                 new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
             manager.createNotificationChannel(messages);
@@ -248,6 +248,7 @@ public final class CallForegroundService extends Service {
             .setCategory(Notification.CATEGORY_CALL).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(false).setOngoing(true)
             .setPriority(Notification.PRIORITY_MAX);
+        builder.setFullScreenIntent(open,true);
         if (!withSound && Build.VERSION.SDK_INT < 26) builder.setSound(null);
         if (Build.VERSION.SDK_INT >= 31) {
             Person caller = new Person.Builder().setName(name).setImportant(true).build();

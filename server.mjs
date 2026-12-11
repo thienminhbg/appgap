@@ -364,6 +364,7 @@ createServer(async (req, res) => {
       return json(res,200,{people,next:more?people.at(-1).id:null});
     }
     if (get && path === '/api/notifications') {
+      touchActivity.run(me.id,now);
       ensureSettings.run(me.id);
       const settings = getSettings.get(me.id);
       const after = Math.max(0,Number(url.searchParams.get('after')) || 0);

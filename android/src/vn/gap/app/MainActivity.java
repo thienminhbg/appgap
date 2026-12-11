@@ -2,6 +2,7 @@ package vn.gap.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -19,6 +20,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.webkit.PermissionRequest;
 import android.webkit.GeolocationPermissions;
@@ -67,6 +69,10 @@ public final class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(CANVAS);
@@ -354,6 +360,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         CallForegroundService.setAppVisible(this,true);
+        content.postDelayed(this::promptFullScreenIntentAccess,1200);
         if (callAudioActive) {
             AudioManager audio = getSystemService(AudioManager.class);
             if (audio != null) {
@@ -361,6 +368,22 @@ public final class MainActivity extends Activity {
                 routeCallAudio(audio,callSpeakerEnabled);
             }
         }
+    }
+
+    private void promptFullScreenIntentAccess() {
+        if (Build.VERSION.SDK_INT < 34 || isFinishing()) return;
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null || manager.canUseFullScreenIntent()) return;
+        new AlertDialog.Builder(this)
+            .setTitle("Bật thông báo cuộc gọi trên màn hình khóa")
+            .setMessage("Android đang chặn Gặp đánh thức màn hình cho cuộc gọi đến. Hãy cho phép thông báo toàn màn hình để thấy người gọi khi điện thoại khóa.")
+            .setPositiveButton("Mở cài đặt",(dialog,which) -> {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                    .setData(Uri.parse("package:"+getPackageName()));
+                try { startActivity(settings); } catch (ActivityNotFoundException ignored) { }
+            })
+            .setNegativeButton("Để sau",null)
+            .show();
     }
 
     @Override
