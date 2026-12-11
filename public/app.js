@@ -94,7 +94,8 @@ function activityText(profile) {
   if (profile.active) return '<small class="activity-status is-online">Đang hoạt động</small>';
   if (!profile.lastActive) return '<small class="activity-status is-offline">Chưa hoạt động</small>';
   const minutes = Math.max(1,Math.floor((Date.now()-profile.lastActive)/60000));
-  return '<small class="activity-status is-offline">Truy cập '+minutes+' phút trước</small>';
+  const elapsed = minutes < 60 ? minutes+' phút' : minutes < 1440 ? Math.floor(minutes/60)+' giờ' : Math.floor(minutes/1440)+' ngày';
+  return '<small class="activity-status is-offline">Truy cập '+elapsed+' trước</small>';
 }
 const visible = () => document.visibilityState === 'visible';
 const viewingConversation = id => page === 'chat' && peer === id && visible();
