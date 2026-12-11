@@ -167,6 +167,10 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 }
 .bubble { align-self: flex-start; max-width: 82%; margin: 0; padding: 9px 13px; background: #eee9f6; border-radius: 16px 16px 16px 4px; white-space: pre-wrap }
 .bubble.mine { align-self: flex-end; background: var(--accent); color: white; border-radius: 16px 16px 4px 16px }
+.call-event { align-self: center; display: flex; align-items: center; gap: 8px; max-width: 90%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: white; color: var(--ink); font-size: .86rem }
+.call-event > span:first-child { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #eee8fb; color: var(--accent); font-size: 1rem }
+.call-event small { color: var(--muted); white-space: nowrap }
+.call-event.mine > span:first-child { background: var(--accent); color: white }
 .chat-image { display: block; width: auto; max-width: min(250px,65vw); max-height: 340px; margin-top: 4px; border-radius: 12px; object-fit: contain; }
 .chat-audio { display: block; width: min(260px,68vw); max-width: 100%; margin-top: 3px; }
 .chat-form { gap: 7px; padding: 10px 13px; border-top: 1px solid var(--line) }

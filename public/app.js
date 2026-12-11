@@ -69,6 +69,17 @@ function avatar(name,profile) {
 }
 const person = id => state?.people.find(user => user.id === id);
 const time = at => new Date(at).toLocaleString('vi-VN',{dateStyle:'short',timeStyle:'short'});
+function callLogMarkup(entry) {
+  const outgoing = entry.caller === state.me.id;
+  const missed = entry.status === 'missed' || (entry.status === 'cancelled' && !outgoing);
+  let label = missed ? 'Cuộc gọi nhỡ' : outgoing ? 'Cuộc gọi đi' : 'Cuộc gọi đến';
+  if (entry.status === 'cancelled' && outgoing) label += ' · Đã huỷ';
+  if (entry.answeredAt) {
+    const seconds = Math.max(0,Math.floor(((entry.endedAt || Date.now())-entry.answeredAt)/1000));
+    label += ' · '+(seconds < 60 ? seconds+' giây' : Math.floor(seconds/60)+' phút'+(seconds%60?' '+(seconds%60)+' giây':''));
+  } else if (!missed && entry.status === 'ringing') label += ' · Không trả lời';
+  return '<div class="call-event '+(outgoing?'mine':'')+'" title="'+time(entry.startedAt)+'"><span aria-hidden="true">'+(missed?'☎':'↗')+'</span><span>'+label+'</span><small>'+new Date(entry.startedAt).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})+'</small></div>';
+}
 const relativeTime = at => Math.max(1,Math.floor((Date.now()-at)/60000))+' phút trước';
 function activityText(profile) {
   if (profile.active) return '<small class="activity-status is-online">Đang hoạt động</small>';
@@ -474,14 +485,20 @@ function update() {
       patch('#conversation-profile',avatar(selected.name,selected)+'<span><strong>'+escape(selected.name)+'</strong>'+activityText(selected)+'</span>');
     }
     patch('#typing-status',state.typing ? 'Đang soạn tin…' : '');
-    patch('.chatlog',state.messages.map(message => {
+    const timeline = [
+      ...state.messages.map(message => ({type:'message',at:message.at,value:message})),
+      ...(state.calls || []).map(entry => ({type:'call',at:entry.startedAt,value:entry}))
+    ].sort((a,b)=>a.at-b.at);
+    patch('.chatlog',timeline.map(item => {
+      if (item.type === 'call') return callLogMarkup(item.value);
+      const message = item.value;
       const mine = message.sender === state.me.id;
       const attachment = message.mediaKind === 'image' ? '<img class="chat-image" data-media-version="'+escape(message.media)+'" alt="Ảnh trong tin nhắn" loading="lazy">' :
         message.mediaKind === 'audio' ? '<audio class="chat-audio" controls preload="none" data-media-version="'+escape(message.media)+'"></audio>' : '';
       const messageText = message.media ? (message.body==='Đã gửi ảnh' || message.body==='Tin nhắn thoại' ? '' : escape(message.body)) : escape(message.body);
       return '<div class="bubble '+(mine?'mine':'')+'" title="'+time(message.at)+'">'+messageText+attachment+
         (mine?'<small class="receipt">'+(receipts[message.receipt] || receipts.sent)+'</small>':'')+'</div>';
-    }).join('') || '<p class="muted">Chưa có tin nhắn.</p>');
+    }).join('') || '<p class="muted">Chưa có tin nhắn hoặc cuộc gọi.</p>');
     observeChatMedia();
   }
 }

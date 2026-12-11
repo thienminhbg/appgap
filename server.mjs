@@ -44,6 +44,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS comments_post ON comments(post,id);
   CREATE INDEX IF NOT EXISTS posts_author ON posts(author,id);
   CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
+  CREATE TABLE IF NOT EXISTS call_logs (
+    call_id TEXT PRIMARY KEY, caller TEXT NOT NULL, recipient TEXT NOT NULL,
+    started_at INTEGER NOT NULL, answered_at INTEGER, ended_at INTEGER, status TEXT NOT NULL DEFAULT 'ringing'
+  );
+  CREATE INDEX IF NOT EXISTS call_logs_pair ON call_logs(caller,recipient,started_at);
 `);
 if (!db.prepare('PRAGMA table_info(profile_settings)').all().some(column => column.name==='message_preview')) {
   db.exec('ALTER TABLE profile_settings ADD COLUMN message_preview INTEGER NOT NULL DEFAULT 1');
@@ -363,6 +368,10 @@ createServer(async (req, res) => {
           LEFT JOIN read_positions ON read_positions.reader=recent.recipient AND read_positions.peer=recent.sender
           LEFT JOIN delivery_positions ON delivery_positions.recipient=recent.recipient AND delivery_positions.peer=recent.sender
           ORDER BY recent.id`).all(me.id,peer,peer,me.id),
+        calls:peer ? db.prepare(`SELECT call_id AS callId,caller,recipient,started_at AS startedAt,
+          answered_at AS answeredAt,ended_at AS endedAt,status FROM call_logs
+          WHERE (caller=? AND recipient=?) OR (caller=? AND recipient=?)
+          ORDER BY started_at DESC LIMIT 100`).all(me.id,peer,peer,me.id).reverse() : [],
         posts:feedPosts.all(me.id).map(formatPost),
         wall:profile ? profilePosts.all(me.id,profile).map(formatPost) : [],
         profileStats:profile ? getProfileStats(profile,me.id) : null,
@@ -545,6 +554,19 @@ createServer(async (req, res) => {
       if (body.kind === 'offer') {
         ensureSettings.run(body.to);
         if (getSettings.get(body.to).blockCalls) return json(res,403,{error:'Người này đang chặn cuộc gọi.'});
+        db.prepare(`INSERT OR IGNORE INTO call_logs (call_id,caller,recipient,started_at,status)
+          VALUES (?,?,?,?, 'ringing')`).run(body.callId,me.id,body.to,now);
+      } else if (body.kind === 'answer') {
+        db.prepare(`UPDATE call_logs SET answered_at=COALESCE(answered_at,?),status='answered'
+          WHERE call_id=? AND recipient=?`).run(now,body.callId,me.id);
+      } else if (body.kind === 'reject') {
+        db.prepare(`UPDATE call_logs SET ended_at=?,status='missed'
+          WHERE call_id=? AND recipient=? AND answered_at IS NULL`).run(now,body.callId,me.id);
+      } else if (body.kind === 'end') {
+        db.prepare(`UPDATE call_logs SET ended_at=?,status=CASE
+          WHEN answered_at IS NOT NULL THEN 'completed'
+          WHEN caller=? THEN 'cancelled'
+          ELSE 'missed' END WHERE call_id=? AND (caller=? OR recipient=?)`).run(now,me.id,body.callId,me.id,me.id);
       }
       db.prepare('DELETE FROM signals WHERE at<?').run(now-90000);
       db.prepare('INSERT INTO signals (sender,recipient,body,at) VALUES (?,?,?,?)').run(me.id,body.to,
