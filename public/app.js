@@ -201,7 +201,7 @@ function render() {
   }
   if (page === 'feed') {
     main.innerHTML = '<form data-form="post" class="card composer"><div class="row composer-label">'+avatar(state.me.name,state.me)+'<label for="post-body">Chia sẻ với mọi người</label></div>'+
-      '<textarea id="post-body" name="body" maxlength="1000" placeholder="Bạn đang nghĩ gì?"></textarea><div id="attachment-preview" hidden><img alt="Ảnh hoặc GIF đã chọn"><button type="button" data-action="remove-attachment">Bỏ ảnh</button></div>'+
+      '<textarea id="post-body" name="body" maxlength="1000" placeholder="Bạn đang nghĩ gì?"></textarea><div id="attachment-preview" hidden><img alt="Ảnh hoặc GIF đã chọn"><button type="button" data-action="remove-attachment" aria-label="Bỏ ảnh">×</button></div>'+
       '<div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div class="row spread composer-actions"><div class="row"><label class="attachment-control">Ảnh / GIF<input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/vnd.microsoft.icon,image/x-icon,.ico"></label>'+
       '<button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button></div><button class="primary" type="submit">Đăng bài</button></div></form><section id="posts" aria-label="Bài viết"></section>';
   } else if (page === 'post') {
