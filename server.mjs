@@ -6,7 +6,10 @@ import { isIP } from 'node:net';
 
 const db = new DatabaseSync(process.env.DATABASE_PATH || 'social.sqlite');
 db.exec(`
-  CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, token TEXT UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '');
+  CREATE TABLE IF NOT EXISTS profiles (
+    id TEXT PRIMARY KEY, token TEXT UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '',
+    gender TEXT NOT NULL DEFAULT '', birth_date TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT ''
+  );
   CREATE TABLE IF NOT EXISTS profile_settings (
     profile TEXT PRIMARY KEY, message_sound INTEGER NOT NULL DEFAULT 1, call_sound INTEGER NOT NULL DEFAULT 1,
     message_notifications INTEGER NOT NULL DEFAULT 1, message_preview INTEGER NOT NULL DEFAULT 1,
@@ -22,6 +25,14 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS follows (
     profile TEXT NOT NULL, follower TEXT NOT NULL,
     PRIMARY KEY (profile,follower), CHECK (profile<>follower)
+  );
+  CREATE TABLE IF NOT EXISTS friends (
+    profile TEXT NOT NULL, friend TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (profile,friend), CHECK (profile<>friend)
+  );
+  CREATE TABLE IF NOT EXISTS account_blocks (
+    blocker TEXT NOT NULL, blocked TEXT NOT NULL, block_messages INTEGER NOT NULL DEFAULT 0,
+    block_calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (blocker,blocked), CHECK (blocker<>blocked)
   );
   CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY, post INTEGER, author TEXT, body TEXT, at INTEGER, parent INTEGER, thread INTEGER
@@ -53,6 +64,11 @@ db.exec(`
 if (!db.prepare('PRAGMA table_info(profile_settings)').all().some(column => column.name==='message_preview')) {
   db.exec('ALTER TABLE profile_settings ADD COLUMN message_preview INTEGER NOT NULL DEFAULT 1');
 }
+for (const [column,definition] of [['gender',"TEXT NOT NULL DEFAULT ''"],['birth_date',"TEXT NOT NULL DEFAULT ''"],['region',"TEXT NOT NULL DEFAULT ''"]]) {
+  if (!db.prepare('PRAGMA table_info(profiles)').all().some(item => item.name===column)) {
+    db.exec(`ALTER TABLE profiles ADD COLUMN ${column} ${definition}`);
+  }
+}
 const commentColumns = new Set(db.prepare('PRAGMA table_info(comments)').all().map(column => column.name));
 if (!db.prepare('PRAGMA table_info(posts)').all().some(column => column.name==='location')) {
   db.exec('ALTER TABLE posts ADD COLUMN location TEXT');
@@ -72,7 +88,7 @@ if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDEN
     credential: process.env.TURN_CREDENTIAL
   });
 }
-const profileFields = `profiles.id,name,bio,
+const profileFields = `profiles.id,name,bio,gender,birth_date AS birthDate,region,
   (SELECT at FROM profile_activity WHERE profile=profiles.id) AS lastActive,
   (SELECT version FROM profile_photos WHERE profile=profiles.id AND kind='avatar') AS avatar,
   (SELECT version FROM profile_photos WHERE profile=profiles.id AND kind='cover') AS cover`;
@@ -80,7 +96,7 @@ const profiles = db.prepare(`SELECT ${profileFields},COALESCE(profile_activity.a
   FROM profiles LEFT JOIN profile_activity ON profile_activity.profile=profiles.id ORDER BY name`);
 const userForToken = db.prepare(`SELECT ${profileFields} FROM profiles WHERE token=?`);
 const publicProfile = db.prepare(`SELECT ${profileFields} FROM profiles WHERE id=?`);
-const getSettings = db.prepare('SELECT message_sound AS messageSound,call_sound AS callSound,message_notifications AS messageNotifications,message_preview AS messagePreview,block_messages AS blockMessages,block_calls AS blockCalls FROM profile_settings WHERE profile=?');
+const getSettings = db.prepare('SELECT message_sound AS messageSound,call_sound AS callSound,message_notifications AS messageNotifications,message_preview AS messagePreview FROM profile_settings WHERE profile=?');
 const ensureSettings = db.prepare('INSERT OR IGNORE INTO profile_settings (profile) VALUES (?)');
 const photoByVersion = db.prepare('SELECT data FROM profile_photos WHERE profile=? AND kind=? AND version=?');
 const savePhoto = db.prepare(`INSERT INTO profile_photos VALUES (?,?,?,?)
@@ -90,7 +106,7 @@ const touchActivity = db.prepare(`INSERT INTO profile_activity VALUES (?,?)
 const isIncoming = db.prepare('SELECT 1 FROM messages WHERE id=? AND sender=? AND recipient=?');
 const markDelivered = db.prepare(`INSERT INTO delivery_positions VALUES (?,?,?)
   ON CONFLICT (recipient,peer) DO UPDATE SET message=MAX(message,excluded.message)`);
-const postFields = `posts.*,profiles.name,
+const postFields = `posts.*,profiles.name,profiles.gender,
   (SELECT version FROM post_media WHERE post=posts.id) AS media,
   (SELECT COUNT(*) FROM likes WHERE post=posts.id) AS likes,
   (SELECT COUNT(*) FROM comments WHERE post=posts.id) AS comments,
@@ -122,6 +138,20 @@ const profileStats = db.prepare(`SELECT
   EXISTS(SELECT 1 FROM follows WHERE profile=? AND follower=?) AS following`);
 function getProfileStats(profile,viewer) {
   return profileStats.get(profile,profile,profile,profile,viewer);
+}
+function getRelationship(viewer,target) {
+  if (!target || target===viewer) return null;
+  const row = db.prepare('SELECT block_messages AS blockMessages,block_calls AS blockCalls FROM account_blocks WHERE blocker=? AND blocked=?').get(viewer,target);
+  return {
+    following:Boolean(db.prepare('SELECT 1 FROM follows WHERE profile=? AND follower=?').get(target,viewer)),
+    friend:Boolean(db.prepare('SELECT 1 FROM friends WHERE profile=? AND friend=?').get(viewer,target)),
+    blockMessages:Boolean(row?.blockMessages),blockCalls:Boolean(row?.blockCalls)
+  };
+}
+function accountBlocksEitherWay(first,second,kind) {
+  const column = kind==='messages' ? 'block_messages' : 'block_calls';
+  return Boolean(db.prepare(`SELECT 1 FROM account_blocks WHERE ${column}=1 AND ((blocker=? AND blocked=?) OR (blocker=? AND blocked=?)) LIMIT 1`)
+    .get(first,second,second,first));
 }
 function formatPost(post) {
   if (!post) return null;
@@ -340,6 +370,8 @@ createServer(async (req, res) => {
       return json(res,200,{
         me, iceServers, people:profiles.all(now-45000),
         settings:Object.fromEntries(Object.entries(savedSettings).map(([key,value]) => [key,Boolean(value)])),
+        relationship:getRelationship(me.id,profile || ''),
+        peerBlocks:getRelationship(me.id,peer),
         typing:Boolean(typingTo.get(peer,me.id,now)),
         inbox:db.prepare(`WITH activity AS (
           SELECT id, recipient AS peer, body, 0 AS incoming FROM messages WHERE sender=?
@@ -448,16 +480,35 @@ createServer(async (req, res) => {
       }
     } else body = await readBody(req);
     if (path === '/api/settings') {
-      const fields = ['messageSound','callSound','messageNotifications','messagePreview','blockMessages','blockCalls'];
+      const fields = ['messageSound','callSound','messageNotifications','messagePreview'];
       if (fields.some(field => typeof body[field] !== 'boolean')) return json(res,400,{error:'Cài đặt không hợp lệ.'});
       ensureSettings.run(me.id);
-      db.prepare(`UPDATE profile_settings SET message_sound=?,call_sound=?,message_notifications=?,message_preview=?,block_messages=?,block_calls=? WHERE profile=?`)
+      db.prepare(`UPDATE profile_settings SET message_sound=?,call_sound=?,message_notifications=?,message_preview=? WHERE profile=?`)
         .run(...fields.map(field => Number(body[field])),me.id);
       return json(res,200,{settings:body});
     } else if (path === '/api/profile') {
       const name = clean(body.name,40);
       if (!name) return json(res,400,{error:'Nhập tên hiển thị.'});
-      db.prepare('UPDATE profiles SET name=?, bio=? WHERE id=?').run(name,clean(body.bio,240),me.id);
+      const gender = typeof body.gender==='string' && ['male','female','other',''].includes(body.gender) ? body.gender : '';
+      const birthDate = typeof body.birthDate==='string' && /^\d{4}-\d{2}-\d{2}$/.test(body.birthDate) && body.birthDate<=new Date().toISOString().slice(0,10) ? body.birthDate : '';
+      const region = await regionFromIp(req);
+      db.prepare(`UPDATE profiles SET name=?,bio=?,gender=?,birth_date=?,region=COALESCE(?,region) WHERE id=?`)
+        .run(name,clean(body.bio,240),gender,birthDate,region,me.id);
+    } else if (path === '/api/relationship') {
+      const target = body.profile;
+      if (typeof target!=='string' || target===me.id || !publicProfile.get(target)) return json(res,404,{error:'Không tìm thấy hồ sơ.'});
+      if (body.action==='friend' && typeof body.enabled==='boolean') {
+        if (body.enabled) {
+          db.prepare('INSERT OR IGNORE INTO friends VALUES (?,?,?)').run(me.id,target,now);
+          db.prepare('INSERT OR IGNORE INTO friends VALUES (?,?,?)').run(target,me.id,now);
+        } else db.prepare('DELETE FROM friends WHERE (profile=? AND friend=?) OR (profile=? AND friend=?)').run(me.id,target,target,me.id);
+      } else if (['blockMessages','blockCalls'].includes(body.action) && typeof body.enabled==='boolean') {
+        const col = body.action==='blockMessages' ? 'block_messages' : 'block_calls';
+        db.prepare(`INSERT INTO account_blocks (blocker,blocked,${col}) VALUES (?,?,?)
+          ON CONFLICT (blocker,blocked) DO UPDATE SET ${col}=excluded.${col}`).run(me.id,target,Number(body.enabled));
+        db.prepare('DELETE FROM account_blocks WHERE blocker=? AND blocked=? AND block_messages=0 AND block_calls=0').run(me.id,target);
+      } else return json(res,400,{error:'Thao tác quan hệ không hợp lệ.'});
+      return json(res,200,{relationship:getRelationship(me.id,target)});
     } else if (path === '/api/follow') {
       if (typeof body.profile !== 'string' || body.profile === me.id || typeof body.following !== 'boolean') {
         return json(res,400,{error:'Không thể theo dõi hồ sơ này.'});
@@ -471,7 +522,7 @@ createServer(async (req, res) => {
       if (!content && !messageAttachment) return json(res,400,{error:'Nhập tin nhắn hoặc chọn ảnh, ghi âm.'});
       if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to)) return json(res,400,{error:'Người nhận không hợp lệ.'});
       ensureSettings.run(body.to);
-      if (getSettings.get(body.to).blockMessages) return json(res,403,{error:'Người này đang chặn tin nhắn.'});
+      if (accountBlocksEitherWay(me.id,body.to,'messages')) return json(res,403,{error:'Một trong hai tài khoản đã chặn tin nhắn với tài khoản kia.'});
       db.exec('BEGIN');
       try {
         const fallback = messageAttachment?.kind === 'image' ? 'Đã gửi ảnh' : messageAttachment ? 'Tin nhắn thoại' : '';
@@ -553,7 +604,7 @@ createServer(async (req, res) => {
       }
       if (body.kind === 'offer') {
         ensureSettings.run(body.to);
-        if (getSettings.get(body.to).blockCalls) return json(res,403,{error:'Người này đang chặn cuộc gọi.'});
+        if (accountBlocksEitherWay(me.id,body.to,'calls')) return json(res,403,{error:'Một trong hai tài khoản đã chặn cuộc gọi với tài khoản kia.'});
         db.prepare(`INSERT OR IGNORE INTO call_logs (call_id,caller,recipient,started_at,status)
           VALUES (?,?,?,?, 'ringing')`).run(body.callId,me.id,body.to,now);
       } else if (body.kind === 'answer') {

@@ -152,6 +152,8 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
 .conversation-placeholder { display: grid; align-content: center; justify-items: center; min-height: 330px }
 .conversation-header { border-bottom: 1px solid var(--line); padding: 10px 13px }
 .conversation-header h2 { margin: 0; overflow-wrap: anywhere }
+.conversation-actions { display: flex; align-items: center; gap: 6px }
+.conversation-menu-trigger, .profile-menu-trigger { min-width: 42px; padding: 5px 9px; background: var(--accent-soft); color: var(--accent); font-size: 19px; letter-spacing: 2px; line-height: 1 }
 .call-button { white-space: nowrap }
 .back-button { display: none; font-size: 25px; line-height: 1; padding: 6px 12px }
 .chatlog {
@@ -192,9 +194,12 @@ nav button[aria-current="page"] { background: var(--accent-soft); color: var(--a
   background: #241a3bd9; color: white; box-shadow: 0 3px 12px #241a3b40;
 }
 .profile-edit-trigger svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.profile-menu-trigger { position: absolute; top: 12px; right: 12px; z-index: 1; border: 1px solid #ffffffa3; border-radius: 50%; background: #241a3bd9; color: white }
 .profile-summary { padding: 0 17px 17px }
 .profile-summary .avatar { width: 68px; height: 68px; margin: -34px 0 10px; border: 4px solid white; box-shadow: 0 4px 12px #542ab026; font-size: 27px; position: relative }
 .profile-summary p { white-space: pre-wrap; margin: 0; color: var(--muted) }
+.profile-summary .profile-info { margin-bottom: 8px; font-size: .9rem }
+.gender-mark { display: inline-grid; flex: none; place-items: center; width: 19px; height: 19px; margin-left: 4px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: .8rem; font-weight: 750; line-height: 1 }
 .comment { padding-block: 9px; border-bottom: 1px solid var(--line) }
 .comment p { margin-bottom: 0; white-space: pre-wrap }
 #comments form { margin-top: 12px }
@@ -312,8 +317,8 @@ main[data-screen=feed] { padding-top: 14px }
 .reaction-action { display: flex; justify-content: center; min-width: 0 }
 .reaction-picker { position: absolute; left: 0; bottom: calc(100% + 2px); z-index: 1; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 24px; background: white; box-shadow: 0 6px 18px #33204b26 }
 .reaction-picker button { min-height: 36px; padding: 4px 6px; background: transparent; font-size: 20px }
-#profile-editor-dialog, #photo-editor-dialog, #reactors-dialog, #followers-dialog, #settings-dialog { width: min(520px, calc(100% - 28px)); max-height: 90dvh; overflow: auto; border: 1px solid var(--line); border-radius: 22px; padding: 18px; color: inherit; background: var(--surface) }
-#profile-editor-dialog::backdrop, #photo-editor-dialog::backdrop, #reactors-dialog::backdrop, #followers-dialog::backdrop, #settings-dialog::backdrop { background: #241a3b66 }
+#profile-editor-dialog, #photo-editor-dialog, #reactors-dialog, #followers-dialog, #settings-dialog, #relationship-dialog { width: min(520px, calc(100% - 28px)); max-height: 90dvh; overflow: auto; border: 1px solid var(--line); border-radius: 22px; padding: 18px; color: inherit; background: var(--surface) }
+#profile-editor-dialog::backdrop, #photo-editor-dialog::backdrop, #reactors-dialog::backdrop, #followers-dialog::backdrop, #settings-dialog::backdrop, #relationship-dialog::backdrop { background: #241a3b66 }
 #settings-dialog .row.spread h2 { margin: 0 }
 #settings-dialog .row.spread form { margin: 0 }
 .settings-section { margin-top: 20px; }
@@ -321,6 +326,9 @@ main[data-screen=feed] { padding-top: 14px }
 .settings-option { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0; padding: 12px 4px; border-bottom: 1px solid var(--line); }
 .settings-option input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
 .settings-note { margin: 16px 0 0; color: var(--muted); font-size: .85rem; }
+.relationship-actions { display: grid; gap: 8px; margin-top: 16px }
+.relationship-option { display: flex; align-items: center; justify-content: space-between; text-align: left; background: var(--canvas); color: inherit }
+.relationship-option strong { color: var(--accent); font-size: .85rem }
 #profile-editor-dialog .row.spread h2 { margin: 0 }
 #profile-editor-dialog .row.spread form { margin: 0 }
 #profile-editor-form { margin-top: 14px }

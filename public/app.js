@@ -18,6 +18,8 @@ const photoCropViewport = document.querySelector('#photo-crop-viewport');
 const photoCropEmpty = document.querySelector('#photo-crop-empty');
 const reactorFilter = document.querySelector('#reaction-filter');
 const settingsDialog = document.querySelector('#settings-dialog');
+const relationshipDialog = document.querySelector('#relationship-dialog');
+const relationshipActions = document.querySelector('#relationship-actions');
 const settingsTrigger = document.querySelector('#settings-trigger');
 const audioRecordLimit = 20*1024*1024;
 const incomingCallAudio = new Audio('/call-ringtone.mp3?v=2');
@@ -47,7 +49,7 @@ let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
 let soundsEnabled = localStorage.getItem('gap-sounds') !== 'off';
-let preferences = {messageSound:soundsEnabled,callSound:true,messageNotifications:true,messagePreview:true,blockMessages:false,blockCalls:false};
+let preferences = {messageSound:soundsEnabled,callSound:true,messageNotifications:true,messagePreview:true};
 const reactions = ['😀','😂','🥰','❤️','👍','🔥','🎉','😭','🙏','👋','😊','✨'];
 const postReactions = {
   like:['👍','Thích'],love:['❤️','Yêu thích'],laugh:['😂','Haha'],
@@ -76,11 +78,18 @@ function callLogMarkup(entry) {
   if (entry.status === 'cancelled' && outgoing) label += ' · Đã huỷ';
   if (entry.answeredAt) {
     const seconds = Math.max(0,Math.floor(((entry.endedAt || Date.now())-entry.answeredAt)/1000));
-    label += ' · '+(seconds < 60 ? seconds+' giây' : Math.floor(seconds/60)+' phút'+(seconds%60?' '+(seconds%60)+' giây':''));
+    const minutes = Math.floor(seconds/60);
+    const hours = Math.floor(minutes/60);
+    label += ' · '+(seconds < 60 ? seconds+' giây' : minutes < 60 ? minutes+' phút' : hours+' giờ'+(minutes%60?' '+(minutes%60)+' phút':''));
   } else if (!missed && entry.status === 'ringing') label += ' · Không trả lời';
   return '<div class="call-event '+(outgoing?'mine':'')+'" title="'+time(entry.startedAt)+'"><span aria-hidden="true">'+(missed?'☎':'↗')+'</span><span>'+label+'</span><small>'+new Date(entry.startedAt).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})+'</small></div>';
 }
-const relativeTime = at => Math.max(1,Math.floor((Date.now()-at)/60000))+' phút trước';
+const relativeTime = at => {
+  const minutes = Math.max(1,Math.floor((Date.now()-at)/60000));
+  if (minutes < 60) return minutes+' phút trước';
+  const hours = Math.floor(minutes/60);
+  return hours+' giờ'+(minutes%60?' '+(minutes%60)+' phút':'')+' trước';
+};
 function activityText(profile) {
   if (profile.active) return '<small class="activity-status is-online">Đang hoạt động</small>';
   if (!profile.lastActive) return '<small class="activity-status is-offline">Chưa hoạt động</small>';
@@ -90,6 +99,11 @@ function activityText(profile) {
 const visible = () => document.visibilityState === 'visible';
 const viewingConversation = id => page === 'chat' && peer === id && visible();
 const currentProfile = () => person(profilePeer) || state.me;
+function genderIcon(gender) {
+  const mark = gender==='female'?'♀':gender==='male'?'♂':gender==='other'?'⚧':'?';
+  const label = gender==='female'?'Nữ':gender==='male'?'Nam':gender==='other'?'Khác':'Chưa chọn giới tính';
+  return '<span class="gender-mark" title="'+label+'" aria-label="'+label+'">'+mark+'</span>';
+}
 function prepareSound() {
   if (!soundsEnabled || !window.AudioContext) return;
   soundContext ||= new AudioContext();
@@ -332,15 +346,14 @@ function profileSummary(profile,stats) {
     '<div title="Tổng lượt bày tỏ cảm xúc trên các bài đã đăng"><strong>'+count('likes')+'</strong><span>Lượt thích</span></div>'+
     '<button data-action="profile-posts"><strong>'+count('posts')+'</strong><span>Bài đăng</span></button></div>';
   const own = profile.id === state.me.id;
-  const actions = own ? '' : '<div class="profile-actions"><button class="'+(stats?.following?'':'primary')+'" data-action="follow" data-id="'+
-    escape(profile.id)+'" data-following="'+Boolean(stats?.following)+'" aria-pressed="'+Boolean(stats?.following)+'"'+
-    (stats?'':' disabled')+'>'+(stats?.following?'Đang theo dõi':'Theo dõi')+'</button>'+
-    '<button data-action="peer" data-id="'+escape(profile.id)+'">Nhắn tin</button></div>';
+  const actions = own ? '' : '<div class="profile-actions"><button data-action="peer" data-id="'+escape(profile.id)+'">Nhắn tin</button></div>';
+  const info = [profile.gender==='female'?'Nữ':profile.gender==='male'?'Nam':profile.gender==='other'?'Khác':'',profile.birthDate || '',profile.region || ''].filter(Boolean).join(' · ');
+  const menu = own ? '' : '<button class="profile-menu-trigger" data-action="profile-menu" aria-label="Tùy chọn hồ sơ" title="Tùy chọn hồ sơ">•••</button>';
   const edit = own ? '<button class="profile-edit-trigger" data-action="edit-profile" aria-label="Chỉnh sửa hồ sơ" title="Chỉnh sửa hồ sơ">'+
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16.5V20h3.5L19 8.5 15.5 5 4 16.5z"></path><path d="m13.5 7 3.5 3.5"></path><path d="m17.5 6 1-1a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2l-1 1"></path></svg></button>' : '';
   return '<div class="profile-cover">'+(profile.cover?'<img alt="Ảnh bìa" src="'+photoUrl(profile,'cover')+'">':'')+
-    edit+'</div><div class="profile-summary">'+avatar(profile.name,profile)+'<h2>'+escape(profile.name)+'</h2>'+
-    (profile.bio?'<p>'+escape(profile.bio)+'</p>':'')+metrics+actions+'</div>';
+    edit+menu+'</div><div class="profile-summary">'+avatar(profile.name,profile)+'<h2>'+escape(profile.name)+'</h2>'+
+    (info?'<p class="profile-info">'+escape(info)+'</p>':'')+(profile.bio?'<p>'+escape(profile.bio)+'</p>':'')+metrics+actions+'</div>';
 }
 function updateProfilePhotoChoices() {
   const avatarThumb = document.querySelector('#profile-avatar-thumb');
@@ -372,7 +385,7 @@ function postCard(post,detail = false) {
     Object.entries(postReactions).map(([kind,[emoji,label]]) => '<button data-action="react" data-id="'+post.id+
       '" data-kind="'+kind+'" aria-label="'+label+'" title="'+label+'">'+emoji+'</button>').join('')+'</div>' : '';
   return '<article class="card post-card"><div class="row"><button class="profile-link" data-action="view-profile" data-id="'+escape(post.author)+'">'+
-    avatar(post.name,person(post.author))+'<strong>'+escape(post.name)+'</strong></button><small class="post-meta" title="'+time(post.at)+'"><span>'+relativeTime(post.at)+'</span>'+
+    avatar(post.name,person(post.author))+'<strong>'+escape(post.name)+'</strong>'+genderIcon(post.gender)+'</button><small class="post-meta" title="'+time(post.at)+'"><span>'+relativeTime(post.at)+'</span>'+
     (post.location?'<span class="post-location" title="Vị trí ước tính theo địa chỉ IP">· '+escape(post.location)+'</span>':'')+'</small></div>'+
     preview+reactionSummary(post)+'<div class="post-actions"><div class="reaction-action">'+picker+
     '<button class="post-action" data-action="like" data-id="'+post.id+'" data-liked="'+Boolean(selected)+'" aria-pressed="'+Boolean(selected)+'">'+
@@ -425,7 +438,7 @@ function render() {
   } else if (page === 'chat') {
     const selected = person(peer);
     main.innerHTML = '<div class="messenger"><section class="inbox-panel"><h1>Tin nhắn</h1><div class="people" aria-label="Chọn người để nhắn"></div></section>'+
-      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><button class="call-button" data-action="dial">Gọi thoại</button></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div id="chat-attachment-preview" class="chat-attachment-preview" hidden></div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><button type="button" class="chat-tool" data-action="choose-chat-image" aria-label="Gửi ảnh" title="Gửi ảnh">▧</button><input id="chat-media-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden><button type="button" class="chat-tool record-button" data-action="record-audio" aria-label="Ghi âm tin nhắn" title="Ghi âm">🎙</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000"><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
+      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><div class="conversation-actions"><button class="call-button" data-action="dial">Gọi thoại</button><button class="conversation-menu-trigger" data-action="conversation-menu" aria-label="Tùy chọn hội thoại">•••</button></div></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div id="chat-attachment-preview" class="chat-attachment-preview" hidden></div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><button type="button" class="chat-tool" data-action="choose-chat-image" aria-label="Gửi ảnh" title="Gửi ảnh">▧</button><input id="chat-media-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden><button type="button" class="chat-tool record-button" data-action="record-audio" aria-label="Ghi âm tin nhắn" title="Ghi âm">🎙</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000"><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
   } else if (page === 'nearby') {
     main.innerHTML = '<h1>Quanh đây</h1><section class="card" id="nearby"></section>';
     void loadNearby();
@@ -1182,6 +1195,40 @@ async function openFollowers(profile) {
   followersDialog.querySelector('[data-action="more-followers"]').hidden = true;
   await fetchFollowers(list);
 }
+function showRelationshipMenu(target,source) {
+  if (!target || target===state.me.id) return;
+  relationshipDialog.dataset.profile = target;
+  relationshipDialog.dataset.source = source;
+  const relation = source==='chat' ? state.peerBlocks : state.relationship;
+  const options = source==='chat' ? [
+    ['blockMessages','Chặn tin nhắn'],['blockCalls','Chặn cuộc gọi']
+  ] : [
+    ['friend','Kết bạn'],['follow','Theo dõi'],['blockAccount','Chặn tài khoản']
+  ];
+  relationshipActions.innerHTML = options.map(([key,label]) => {
+    const active = key==='blockAccount' ? Boolean(relation?.blockMessages && relation?.blockCalls) : Boolean(relation?.[key]);
+    const activeText = key==='friend'?'Đã kết bạn':key==='follow'?'Đang theo dõi':'Đang chặn';
+    return '<button class="relationship-option" data-action="relationship-toggle" data-kind="'+key+'">'+
+      '<span>'+label+'</span><strong>'+(active?activeText:(key.startsWith('block')?'Đang tắt':'Thêm'))+'</strong></button>';
+  }).join('');
+  if (!relationshipDialog.open) relationshipDialog.showModal();
+}
+async function changeRelationship(button) {
+  const target = relationshipDialog.dataset.profile;
+  const kind = button.dataset.kind;
+  const source = relationshipDialog.dataset.source;
+  const relation = source==='chat' ? state.peerBlocks : state.relationship;
+  button.disabled = true;
+  if (kind==='friend') await api('relationship',{profile:target,action:'friend',enabled:!relation?.friend});
+  else if (kind==='follow') await api('follow',{profile:target,following:!relation?.following});
+  else if (kind==='blockAccount') {
+    const enable = !(relation?.blockMessages || relation?.blockCalls);
+    await api('relationship',{profile:target,action:'blockMessages',enabled:enable});
+    await api('relationship',{profile:target,action:'blockCalls',enabled:enable});
+  } else await api('relationship',{profile:target,action:kind,enabled:!relation?.[kind]});
+  await refresh();
+  showRelationshipMenu(target,source);
+}
 async function changeFollow(button) {
   button.disabled = true;
   const profile = button.dataset.id;
@@ -1241,12 +1288,17 @@ document.addEventListener('click',async event => {
       case 'my-profile': if (page !== 'profile' || profilePeer) showProfile(); break;
       case 'view-profile': showProfile(button.dataset.id); break;
       case 'follow': await changeFollow(button); break;
+      case 'profile-menu': showRelationshipMenu(currentProfile().id,'profile'); break;
+      case 'conversation-menu': showRelationshipMenu(peer,'chat'); break;
+      case 'relationship-toggle': await changeRelationship(button); break;
       case 'followers': await openFollowers(button.dataset.id); break;
       case 'more-followers': if (followersPage?.next) await fetchFollowers(followersPage); break;
       case 'edit-profile':
         if (page === 'profile' && currentProfile().id === state.me.id && !profileEditorDialog.open) {
           profileEditorForm.elements.namedItem('name').value = state.me.name;
           profileEditorForm.elements.namedItem('bio').value = state.me.bio;
+          profileEditorForm.elements.namedItem('gender').value = state.me.gender || '';
+          profileEditorForm.elements.namedItem('birthDate').value = state.me.birthDate || '';
           updateProfilePhotoChoices();
           profileEditorDialog.showModal();
         }
