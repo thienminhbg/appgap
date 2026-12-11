@@ -1,6 +1,6 @@
-# Gặp
+# Gặp — Giao lưu và kết bạn
 
-Ứng dụng kết bạn thử nghiệm gồm bảng tin, lượt thích, bình luận, nhắn tin 1‑1, gọi thoại WebRTC, hồ sơ cá nhân và tìm bạn quanh đây. Máy chủ dùng Node.js 24 và SQLite.
+Ứng dụng kết bạn thử nghiệm gồm bảng tin có ảnh/GIF, cảm xúc và danh sách người tương tác, bình luận và trả lời, nhắn tin 1‑1, gọi thoại WebRTC, hồ sơ cá nhân và tìm bạn quanh đây. Máy chủ dùng Node.js 24 và SQLite.
 
 ## Chạy trên VPS bằng Docker
 
@@ -24,7 +24,7 @@ gap.example.com {
 }
 ```
 
-Mở TCP 80 và 443 để Caddy cấp chứng chỉ và phục vụ HTTPS, sau đó nạp lại Caddy. Trình duyệt có thể mở URL HTTPS. APK của dự án mở thẳng `https://v2.snapfyp.pro`. Khi dùng domain khác, thay `DEFAULT_SERVER` trong `android/src/vn/gap/app/MainActivity.java` rồi build lại.
+Mở TCP 80 và 443 để Caddy cấp chứng chỉ và phục vụ HTTPS, sau đó nạp lại Caddy. Trình duyệt có thể mở URL HTTPS. APK của dự án mở thẳng `https://v2.snapfyp.pro`. Khi dùng domain khác, thay `DEFAULT_SERVER` trong `android/src/vn/gap/app/MainActivity.java` rồi build lại. Nếu dùng Nginx, thêm `client_max_body_size 5m;` vào khối `server` HTTPS của Gặp để cho phép ảnh và GIF tối đa 4 MB.
 
 ### Gọi thoại
 

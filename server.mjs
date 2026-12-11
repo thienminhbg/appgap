@@ -8,8 +8,13 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, token TEXT UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '');
   CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
   CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, author TEXT, body TEXT, at INTEGER);
-  CREATE TABLE IF NOT EXISTS likes (post INTEGER, author TEXT, PRIMARY KEY (post,author));
-  CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY, post INTEGER, author TEXT, body TEXT, at INTEGER);
+  CREATE TABLE IF NOT EXISTS likes (post INTEGER, author TEXT, kind TEXT NOT NULL DEFAULT 'like', PRIMARY KEY (post,author));
+  CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY, post INTEGER, author TEXT, body TEXT, at INTEGER, parent INTEGER, thread INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS post_media (
+    post INTEGER PRIMARY KEY, version TEXT UNIQUE NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS read_positions (reader TEXT, peer TEXT, message INTEGER, PRIMARY KEY (reader,peer));
   CREATE TABLE IF NOT EXISTS delivery_positions (recipient TEXT, peer TEXT, message INTEGER, PRIMARY KEY (recipient,peer));
   CREATE TABLE IF NOT EXISTS profile_activity (profile TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -25,6 +30,13 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS comments_post ON comments(post,id);
   CREATE TABLE IF NOT EXISTS signals (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, recipient TEXT, body TEXT, at INTEGER);
 `);
+const commentColumns = new Set(db.prepare('PRAGMA table_info(comments)').all().map(column => column.name));
+if (!commentColumns.has('parent')) db.exec('ALTER TABLE comments ADD COLUMN parent INTEGER');
+if (!commentColumns.has('thread')) db.exec('ALTER TABLE comments ADD COLUMN thread INTEGER');
+if (!db.prepare('PRAGMA table_info(likes)').all().some(column => column.name==='kind')) {
+  db.exec("ALTER TABLE likes ADD COLUMN kind TEXT NOT NULL DEFAULT 'like'");
+}
+const reactionKinds = new Set(['like','love','laugh','wow','sad','angry']);
 const assets = new Map([['/', ['index.html', 'text/html']], ['/style.css', ['style.css', 'text/css']], ['/app.js', ['app.js', 'text/javascript']], ['/welcome.webp', ['welcome.webp', 'image/webp']]]);
 const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
 if (process.env.TURN_URL && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
@@ -50,14 +62,44 @@ const isIncoming = db.prepare('SELECT 1 FROM messages WHERE id=? AND sender=? AN
 const markDelivered = db.prepare(`INSERT INTO delivery_positions VALUES (?,?,?)
   ON CONFLICT (recipient,peer) DO UPDATE SET message=MAX(message,excluded.message)`);
 const postFields = `posts.*,profiles.name,
+  (SELECT version FROM post_media WHERE post=posts.id) AS media,
   (SELECT COUNT(*) FROM likes WHERE post=posts.id) AS likes,
   (SELECT COUNT(*) FROM comments WHERE post=posts.id) AS comments,
-  EXISTS(SELECT 1 FROM likes WHERE post=posts.id AND author=?) AS liked`;
+  (SELECT kind FROM likes WHERE post=posts.id AND author=?) AS reaction,
+  (SELECT json_group_object(kind,total) FROM (
+    SELECT kind,COUNT(*) AS total FROM likes WHERE post=posts.id GROUP BY kind
+  )) AS reactionCounts,
+  (SELECT json_group_array(json_object('id',id,'name',name)) FROM (
+    SELECT profiles.id,profiles.name FROM likes JOIN profiles ON profiles.id=likes.author
+    WHERE likes.post=posts.id ORDER BY likes.author LIMIT 2
+  )) AS reactorsPreview`;
 const postSource = 'FROM posts JOIN profiles ON author=profiles.id';
 const feedPosts = db.prepare(`SELECT ${postFields} ${postSource} ORDER BY posts.id DESC LIMIT 100`);
 const profilePosts = db.prepare(`SELECT ${postFields} ${postSource}
   WHERE posts.author=? ORDER BY posts.id DESC LIMIT 100`);
 const sharedPost = db.prepare(`SELECT ${postFields} ${postSource} WHERE posts.id=?`);
+const listReactors = db.prepare(`SELECT profiles.id,profiles.name,likes.kind,
+  (SELECT version FROM profile_photos WHERE profile=profiles.id AND kind='avatar') AS avatar
+  FROM likes JOIN profiles ON profiles.id=likes.author
+  WHERE post=? AND likes.author>? AND (?='' OR likes.kind=?)
+  ORDER BY likes.author LIMIT 51`);
+function formatPost(post) {
+  if (!post) return null;
+  return {...post,liked:Number(Boolean(post.reaction)),
+    reactionCounts:JSON.parse(post.reactionCounts),reactorsPreview:JSON.parse(post.reactorsPreview)};
+}
+const postImage = db.prepare('SELECT mime,data FROM post_media WHERE version=?');
+const postComments = db.prepare(`WITH recent AS (
+    SELECT id,thread FROM comments WHERE post=? ORDER BY id DESC LIMIT 100
+  ), display AS (
+    SELECT id FROM recent UNION SELECT thread FROM recent WHERE thread IS NOT NULL
+  )
+  SELECT comments.*,profiles.name,reply_author.name AS replyName
+  FROM display JOIN comments ON comments.id=display.id
+  JOIN profiles ON comments.author=profiles.id
+  LEFT JOIN comments AS parent_comment ON parent_comment.id=comments.parent
+  LEFT JOIN profiles AS reply_author ON reply_author.id=parent_comment.author
+  ORDER BY comments.id`);
 const typingTo = db.prepare('SELECT 1 FROM typing_status WHERE sender=? AND recipient=? AND until>?');
 const setTyping = db.prepare(`INSERT INTO typing_status VALUES (?,?,?)
   ON CONFLICT (sender) DO UPDATE SET recipient=excluded.recipient,until=excluded.until`);
@@ -88,7 +130,7 @@ async function readBody(req) {
   return JSON.parse(body);
 }
 
-async function readPhoto(req, limit) {
+async function readBytes(req, limit) {
   if (Number(req.headers['content-length']) > limit) return null;
   const chunks = [];
   let size = 0;
@@ -98,6 +140,25 @@ async function readPhoto(req, limit) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks,size);
+}
+
+function imageMime(data) {
+  if (data.length < 10) return null;
+  if (data.subarray(0,3).toString('hex') === 'ffd8ff' && data.subarray(-2).toString('hex') === 'ffd9') return 'image/jpeg';
+  if (data.subarray(0,8).toString('hex') === '89504e470d0a1a0a') return 'image/png';
+  if (['GIF87a','GIF89a'].includes(data.toString('ascii',0,6)) && data.at(-1) === 0x3b) return 'image/gif';
+  if (data.toString('ascii',0,4) === 'RIFF' && data.toString('ascii',8,12) === 'WEBP' && data.readUInt32LE(4)+8 === data.length) return 'image/webp';
+  if (data.readUInt16LE(0) === 0 &&
+      data.readUInt16LE(2) === 1 && data.readUInt16LE(4) > 0) return 'image/vnd.microsoft.icon';
+  return null;
+}
+
+function sendImage(res,mime,data) {
+  res.writeHead(200,{
+    'Content-Type':mime,'X-Content-Type-Options':'nosniff',
+    'Cache-Control':'private, max-age=3600','Content-Length':data.length
+  });
+  return res.end(data);
 }
 
 createServer(async (req, res) => {
@@ -115,11 +176,13 @@ createServer(async (req, res) => {
     if (photo) {
       const image = photoByVersion.get(photo[1],photo[2],photo[3]);
       if (!image) return json(res,404,{error:'Không tìm thấy ảnh.'});
-      res.writeHead(200,{
-        'Content-Type':'image/jpeg','X-Content-Type-Options':'nosniff',
-        'Cache-Control':'private, max-age=3600','Content-Length':image.data.length
-      });
-      return res.end(image.data);
+      return sendImage(res,'image/jpeg',image.data);
+    }
+    const media = get && /^\/media\/post\/([a-f0-9-]{36})$/.exec(path);
+    if (media) {
+      const image = postImage.get(media[1]);
+      if (!image) return json(res,404,{error:'Không tìm thấy ảnh.'});
+      return sendImage(res,image.mime,image.data);
     }
     if (post && path === '/api/join') {
       const name = clean((await readBody(req)).name,40);
@@ -148,13 +211,12 @@ createServer(async (req, res) => {
       if ((kind !== 'avatar' && kind !== 'cover') || req.headers['content-type'] !== 'image/jpeg') {
         return json(res,400,{error:'Định dạng ảnh không hợp lệ.'});
       }
-      const data = await readPhoto(req,kind === 'avatar' ? 512*1024 : 1024*1024);
+      const data = await readBytes(req,kind === 'avatar' ? 512*1024 : 1024*1024);
       if (!data) {
         req.resume();
         return json(res,413,{error:'Ảnh quá lớn. Hãy chọn ảnh nhỏ hơn.'});
       }
-      if (data.length < 10 || data.subarray(0,3).toString('hex') !== 'ffd8ff' ||
-          data.subarray(-2).toString('hex') !== 'ffd9') {
+      if (imageMime(data) !== 'image/jpeg') {
         return json(res,400,{error:'Không đọc được ảnh JPEG.'});
       }
       savePhoto.run(me.id,kind,randomUUID(),data);
@@ -162,11 +224,19 @@ createServer(async (req, res) => {
     }
     if (get && path === '/api/comments') {
       const id = Number(url.searchParams.get('id'));
-      const comments = db.prepare(`SELECT * FROM (
-        SELECT comments.*, profiles.name FROM comments JOIN profiles ON comments.author=profiles.id
-        WHERE post=? ORDER BY comments.id DESC LIMIT 100
-      ) ORDER BY id`).all(id);
-      return json(res,200,{comments});
+      return json(res,200,{comments:postComments.all(id)});
+    }
+    if (get && path === '/api/reactions') {
+      const id = Number(url.searchParams.get('id'));
+      const after = url.searchParams.get('after') || '';
+      const kind = url.searchParams.get('kind') || '';
+      if (!Number.isSafeInteger(id) || (kind && !reactionKinds.has(kind))) {
+        return json(res,400,{error:'Bài viết hoặc cảm xúc không hợp lệ.'});
+      }
+      const people = listReactors.all(id,after,kind,kind);
+      const more = people.length>50;
+      if (more) people.pop();
+      return json(res,200,{people,next:more?people.at(-1).id:null});
     }
     if (get && path === '/api/state') {
       const peer = url.searchParams.get('peer') || '';
@@ -201,27 +271,63 @@ createServer(async (req, res) => {
           LEFT JOIN read_positions ON read_positions.reader=recent.recipient AND read_positions.peer=recent.sender
           LEFT JOIN delivery_positions ON delivery_positions.recipient=recent.recipient AND delivery_positions.peer=recent.sender
           ORDER BY recent.id`).all(me.id,peer,peer,me.id),
-        posts:feedPosts.all(me.id),
-        wall:profile ? profilePosts.all(me.id,profile) : [],
-        shared:postId>0 && Number.isSafeInteger(postId) ? sharedPost.get(me.id,postId) || null : null,
+        posts:feedPosts.all(me.id).map(formatPost),
+        wall:profile ? profilePosts.all(me.id,profile).map(formatPost) : [],
+        shared:postId>0 && Number.isSafeInteger(postId) ? formatPost(sharedPost.get(me.id,postId)) : null,
         signals:db.prepare('SELECT * FROM signals WHERE recipient=? AND id>? AND at>? ORDER BY id LIMIT 100').all(me.id,after,now-90000)
       });
     }
     if (!post) return json(res,404,{error:'Không tìm thấy.'});
+    if (path === '/api/post') {
+      let content;
+      let attachment;
+      const contentType = req.headers['content-type'] || '';
+      if (contentType.startsWith('multipart/form-data;')) {
+        const limit = 4*1024*1024;
+        const bytes = await readBytes(req,limit+16*1024);
+        if (!bytes) {
+          req.resume();
+          return json(res,413,{error:'Ảnh hoặc GIF phải nhỏ hơn 4 MB.'});
+        }
+        let fields;
+        try { fields = await new Response(bytes,{headers:{'Content-Type':contentType}}).formData(); }
+        catch { return json(res,400,{error:'Không đọc được phần đính kèm.'}); }
+        content = clean(fields.get('body'),1000);
+        const file = fields.get('media');
+        if (file instanceof File && file.size > 0) {
+          if (file.size > limit) return json(res,413,{error:'Ảnh hoặc GIF phải nhỏ hơn 4 MB.'});
+          const data = Buffer.from(await file.arrayBuffer());
+          const mime = imageMime(data);
+          if (!mime) return json(res,400,{error:'Chọn ảnh JPG, PNG, WebP, GIF hoặc icon ICO.'});
+          attachment = {mime,data};
+        }
+      } else {
+        content = clean((await readBody(req)).body,1000);
+      }
+      if (!content && !attachment) return json(res,400,{error:'Thêm nội dung, ảnh hoặc GIF để đăng.'});
+      db.exec('BEGIN');
+      try {
+        const {lastInsertRowid} = db.prepare('INSERT INTO posts (author,body,at) VALUES (?,?,?)').run(me.id,content,now);
+        if (attachment) db.prepare('INSERT INTO post_media VALUES (?,?,?,?)')
+          .run(lastInsertRowid,randomUUID(),attachment.mime,attachment.data);
+        db.exec('COMMIT');
+        return json(res,201,{id:lastInsertRowid});
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
     const body = await readBody(req);
     if (path === '/api/profile') {
       const name = clean(body.name,40);
       if (!name) return json(res,400,{error:'Nhập tên hiển thị.'});
       db.prepare('UPDATE profiles SET name=?, bio=? WHERE id=?').run(name,clean(body.bio,240),me.id);
-    } else if (path === '/api/post' || path === '/api/message') {
-      const content = clean(body.body,path === '/api/post' ? 1000 : 2000);
+    } else if (path === '/api/message') {
+      const content = clean(body.body,2000);
       if (!content) return json(res,400,{error:'Nhập nội dung.'});
-      if (path === '/api/post') db.prepare('INSERT INTO posts (author,body,at) VALUES (?,?,?)').run(me.id,content,now);
-      else {
-        if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to)) return json(res,400,{error:'Người nhận không hợp lệ.'});
-        db.prepare('INSERT INTO messages (sender,recipient,body,at) VALUES (?,?,?,?)').run(me.id,body.to,content,now);
-        clearTyping.run(me.id,body.to);
-      }
+      if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to)) return json(res,400,{error:'Người nhận không hợp lệ.'});
+      db.prepare('INSERT INTO messages (sender,recipient,body,at) VALUES (?,?,?,?)').run(me.id,body.to,content,now);
+      clearTyping.run(me.id,body.to);
     } else if (path === '/api/nearby') {
       if (body.enabled === false) {
         db.prepare('DELETE FROM nearby_locations WHERE profile=?').run(me.id);
@@ -268,11 +374,21 @@ createServer(async (req, res) => {
       }
       const content = clean(body.body,500);
       if (!content) return json(res,400,{error:'Nhập bình luận.'});
-      db.prepare('INSERT INTO comments (post,author,body,at) VALUES (?,?,?,?)').run(body.id,me.id,content,now);
+      let parent = null;
+      if (body.replyTo != null) {
+        if (!Number.isSafeInteger(body.replyTo)) return json(res,400,{error:'Bình luận vắng mặt.'});
+        parent = db.prepare('SELECT id,thread FROM comments WHERE id=? AND post=?').get(body.replyTo,body.id);
+        if (!parent) return json(res,404,{error:'Bình luận vắng mặt.'});
+      }
+      db.prepare('INSERT INTO comments (post,author,body,at,parent,thread) VALUES (?,?,?,?,?,?)')
+        .run(body.id,me.id,content,now,parent?.id ?? null,parent?.thread ?? parent?.id ?? null);
     } else if (path === '/api/like') {
       if (!Number.isSafeInteger(body.id) || !db.prepare('SELECT 1 FROM posts WHERE id=?').get(body.id)) return json(res,404,{error:'Bài viết không còn.'});
-      if (body.liked === true) db.prepare('INSERT OR IGNORE INTO likes VALUES (?,?)').run(body.id,me.id);
-      else db.prepare('DELETE FROM likes WHERE post=? AND author=?').run(body.id,me.id);
+      const kind = 'reaction' in body ? body.reaction : body.liked === true ? 'like' : null;
+      if (kind !== null && !reactionKinds.has(kind)) return json(res,400,{error:'Cảm xúc không hợp lệ.'});
+      if (kind === null) db.prepare('DELETE FROM likes WHERE post=? AND author=?').run(body.id,me.id);
+      else db.prepare(`INSERT INTO likes VALUES (?,?,?)
+        ON CONFLICT (post,author) DO UPDATE SET kind=excluded.kind`).run(body.id,me.id,kind);
     } else if (path === '/api/signal') {
       if (typeof body.to !== 'string' || body.to === me.id || !publicProfile.get(body.to) ||
           typeof body.callId !== 'string' || !['offer','answer','candidate','end'].includes(body.kind)) {

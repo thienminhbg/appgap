@@ -5,17 +5,28 @@ const messageNotice = document.querySelector('#message-notice');
 const unreadBadge = document.querySelector('#unread-badge');
 const callPanel = document.querySelector('#call');
 const remote = document.querySelector('#remote');
+const reactorsDialog = document.querySelector('#reactors-dialog');
+const reactorFilter = document.querySelector('#reaction-filter');
 let token = localStorage.getItem('gap-token');
-let page = new URLSearchParams(location.search).has('inbox') ? 'chat' : 'feed';
+function postFromUrl() {
+  const id = Number(new URLSearchParams(location.search).get('post'));
+  return Number.isSafeInteger(id) && id>0 ? id : null;
+}
+let openPost = postFromUrl();
+let page = openPost ? 'post' : new URLSearchParams(location.search).has('inbox') ? 'chat' : 'feed';
 let peer = '', cursor = 0, state, call, pending, poll, noticeTimer;
-let openPost, markedRead = 0;
+let markedRead = 0, replyTo, postReturn, attachmentUrl;
 let profilePeer = '', latestIncoming, messageNoticeTimer, deliveryRequest;
 let soundContext, lastTick = 0, lastTyping = 0;
 let nearby, nearbyBusy = false, lastNearby = 0;
 let notificationPort, nativeIncoming;
 let soundsEnabled = localStorage.getItem('gap-sounds') !== 'off';
-const sharedId = new URLSearchParams(location.search).get('post');
 const reactions = ['😀','😂','🥰','❤️','👍','🔥','🎉','😭','🙏','👋','😊','✨'];
+const postReactions = {
+  like:['👍','Thích'],love:['❤️','Yêu thích'],laugh:['😂','Haha'],
+  wow:['😮','Bất ngờ'],sad:['😢','Buồn'],angry:['😠','Phẫn nộ']
+};
+let reactionPicker, reactorsPage;
 const receipts = {sent:'Đã gửi',delivered:'Đã nhận',seen:'Đã xem'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
@@ -116,12 +127,36 @@ function profileSummary(profile) {
     '</div><div class="profile-summary">'+avatar(profile.name,profile)+'<h2>'+escape(profile.name)+'</h2>'+
     (profile.bio?'<p>'+escape(profile.bio)+'</p>':'')+'</div>';
 }
-function postCard(post) {
+function emojiButtons() {
+  return reactions.map(emoji => '<button type="button" data-action="emoji" aria-label="Chèn '+emoji+'">'+emoji+'</button>').join('');
+}
+function reactionSummary(post) {
+  if (!post.likes && !post.comments) return '';
+  const summary = post.likes ? '<div class="reaction-summary">'+
+    '<button class="reaction-count" data-action="reactors" data-id="'+post.id+'" aria-label="Xem '+post.likes+' người bày tỏ cảm xúc">'+
+    Object.keys(post.reactionCounts).sort((a,b) => post.reactionCounts[b]-post.reactionCounts[a]).slice(0,3)
+      .map(kind => '<span aria-hidden="true">'+postReactions[kind][0]+'</span>').join('')+'</button>'+
+    '<span class="reaction-names">'+post.reactorsPreview.map(user => '<button data-action="view-profile" data-id="'+escape(user.id)+'">'+escape(user.name)+'</button>').join(', ')+
+    (post.likes>post.reactorsPreview.length?' <button data-action="reactors" data-id="'+post.id+'">và '+(post.likes-post.reactorsPreview.length)+' người khác</button>':'')+'</span></div>' : '<span></span>';
+  return '<div class="row spread engagement">'+summary+
+    (post.comments?'<button data-action="comments" data-id="'+post.id+'">'+post.comments+' bình luận</button>':'')+'</div>';
+}
+function postCard(post,detail = false) {
+  const content = (post.body?'<p class="post-copy">'+escape(post.body)+'</p>':'')+
+    (post.media?'<img class="post-media" src="/media/post/'+encodeURIComponent(post.media)+'" alt="Ảnh hoặc GIF của bài viết"'+(detail?'':' loading="lazy"')+'>':'');
+  const preview = detail ? content : '<a class="post-open" data-action="open-post" data-id="'+post.id+'" href="/?post='+post.id+'">'+content+'</a>';
+  const selected = postReactions[post.reaction];
+  const picker = reactionPicker === post.id ? '<div class="reaction-picker" aria-label="Chọn cảm xúc">'+
+    Object.entries(postReactions).map(([kind,[emoji,label]]) => '<button data-action="react" data-id="'+post.id+
+      '" data-kind="'+kind+'" aria-label="'+label+'" title="'+label+'">'+emoji+'</button>').join('')+'</div>' : '';
   return '<article class="card post-card"><div class="row"><button class="profile-link" data-action="view-profile" data-id="'+escape(post.author)+'">'+
     avatar(post.name,person(post.author))+'<strong>'+escape(post.name)+'</strong></button><small>'+time(post.at)+'</small></div>'+
-    '<p class="post-copy">'+escape(post.body)+'</p><div class="post-actions"><button class="post-action" data-action="like" data-id="'+post.id+'" data-liked="'+Boolean(post.liked)+'" aria-pressed="'+Boolean(post.liked)+'">'+
-    (post.liked?'♥':'♡')+' '+post.likes+' Thích</button><button class="post-action" data-action="comments" data-id="'+post.id+'">'+post.comments+' Bình luận</button>'+
-    '<button class="post-action" data-action="share" data-id="'+post.id+'">Chia sẻ</button></div></article>';
+    preview+reactionSummary(post)+'<div class="post-actions"><div class="reaction-action">'+picker+
+    '<button class="post-action" data-action="like" data-id="'+post.id+'" data-liked="'+Boolean(selected)+'" aria-pressed="'+Boolean(selected)+'">'+
+    '<span aria-hidden="true">'+(selected?selected[0]:'♡')+'</span> '+(selected?selected[1]:'Thích')+'</button>'+
+    '<button class="reaction-toggle" data-action="reaction-picker" data-id="'+post.id+'" aria-label="Chọn cảm xúc" aria-expanded="'+(reactionPicker===post.id)+'">⌄</button></div>'+
+    '<button class="post-action" data-action="comments" data-id="'+post.id+'"><i class="nav-icon icon-chat" aria-hidden="true"></i> Bình luận</button>'+
+    '<button class="post-action" data-action="share" data-id="'+post.id+'"><span aria-hidden="true">↗</span> Chia sẻ</button></div></article>';
 }
 function patch(selector,html) {
   const node = main.querySelector(selector);
@@ -132,6 +167,11 @@ function patch(selector,html) {
   if (nearBottom) node.scrollTop = node.scrollHeight;
 }
 function render() {
+  reactionPicker = null;
+  if (attachmentUrl) {
+    URL.revokeObjectURL(attachmentUrl);
+    attachmentUrl = null;
+  }
   if (!state) {
     document.querySelector('#identity').hidden = true;
     nav.hidden = true;
@@ -143,15 +183,22 @@ function render() {
   main.dataset.screen = page;
   main.classList.toggle('in-conversation',page === 'chat' && Boolean(person(peer)));
   for (const button of nav.querySelectorAll('button')) {
-    if (button.dataset.page === page) button.setAttribute('aria-current','page');
+    if (button.dataset.page === (page === 'post' ? postReturn?.page || 'feed' : page)) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   }
   if (page === 'feed') {
-    main.innerHTML = '<section class="feed-banner"><h1>Bảng tin</h1></section><form data-form="post" class="card composer"><div class="row composer-label">'+avatar(state.me.name,state.me)+'<label for="post-body">Chia sẻ với mọi người</label></div><textarea id="post-body" name="body" maxlength="1000" required placeholder="Bạn đang nghĩ gì?"></textarea><div class="composer-actions"><button class="primary">Đăng bài</button></div></form><section id="posts" aria-label="Bài viết"></section><section id="comments" class="card" hidden></section>';
+    main.innerHTML = '<form data-form="post" class="card composer"><div class="row composer-label">'+avatar(state.me.name,state.me)+'<label for="post-body">Chia sẻ với mọi người</label></div>'+
+      '<textarea id="post-body" name="body" maxlength="1000" placeholder="Bạn đang nghĩ gì?"></textarea><div id="attachment-preview" hidden><img alt="Ảnh hoặc GIF đã chọn"><button type="button" data-action="remove-attachment">Bỏ ảnh</button></div>'+
+      '<div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><div class="row spread composer-actions"><div class="row"><label class="attachment-control">Ảnh / GIF<input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/vnd.microsoft.icon,image/x-icon,.ico"></label>'+
+      '<button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button></div><button class="primary" type="submit">Đăng bài</button></div></form><section id="posts" aria-label="Bài viết"></section>';
+  } else if (page === 'post') {
+    main.innerHTML = '<div class="row post-header"><button data-action="back-post" aria-label="Quay lại">‹</button><h1>Bài đăng</h1></div>'+
+      '<section id="post-detail" aria-label="Bài viết"></section><section id="comments" class="card" hidden><h2>Bình luận</h2><div id="comment-list"></div>'+
+      '<form data-form="comment"><div id="reply-context"></div><label>Viết bình luận<input name="body" maxlength="500" required></label><button type="submit" class="primary">Gửi bình luận</button></form></section>';
   } else if (page === 'chat') {
     const selected = person(peer);
     main.innerHTML = '<div class="messenger"><section class="inbox-panel"><h1>Tin nhắn</h1><div class="people" aria-label="Chọn người để nhắn"></div></section>'+
-      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><button class="call-button" data-action="dial">Gọi thoại</button></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+reactions.map(emoji => '<button type="button" data-action="emoji" aria-label="Chèn '+emoji+'">'+emoji+'</button>').join('')+'</div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000" required><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
+      (selected ? '<section class="conversation"><div class="row spread conversation-header"><div class="row"><button class="back-button" data-action="back-inbox" aria-label="Về hộp thư">‹</button><button class="profile-link" id="conversation-profile" data-action="view-profile"></button></div><button class="call-button" data-action="dial">Gọi thoại</button></div><div class="chatlog" role="log" aria-label="Hội thoại"></div><p id="typing-status" class="typing-status" role="status"></p><div id="emoji-panel" class="emoji-panel" hidden>'+emojiButtons()+'</div><form data-form="message" class="row chat-form"><button type="button" class="emoji-toggle" data-action="toggle-emoji" aria-controls="emoji-panel" aria-expanded="false" aria-label="Biểu tượng cảm xúc">☺</button><input name="body" aria-label="Tin nhắn" placeholder="Viết tin nhắn…" maxlength="2000" required><button class="primary">Gửi</button></form></section>' : '<section class="conversation-placeholder empty-state"><span aria-hidden="true">◌</span><p>Chọn một người để bắt đầu trò chuyện.</p></section>')+'</div>';
   } else if (page === 'nearby') {
     main.innerHTML = '<h1>Quanh đây</h1><section class="card" id="nearby"></section>';
     void loadNearby();
@@ -161,7 +208,7 @@ function render() {
     main.innerHTML = '<h1>'+(own?'Cá nhân':'Hồ sơ')+'</h1><section class="card profile-card"></section>'+
       (own ? '<form class="card" data-form="profile"><h2>Chỉnh sửa hồ sơ</h2><label>Tên hiển thị<input name="name" maxlength="40" required value="'+escape(profile.name)+'"></label><label>Giới thiệu<textarea name="bio" maxlength="240">'+escape(profile.bio)+'</textarea></label><button class="primary">Lưu hồ sơ</button></form><section class="card"><h2>Ảnh hồ sơ</h2>'+photoEditor('avatar','Tải ảnh đại diện')+photoEditor('cover','Tải ảnh bìa')+'</section><section class="card"><label class="sound-control"><input id="sound-enabled" type="checkbox" '+(soundsEnabled?'checked':'')+'> Âm báo tin nhắn và tiếng gõ</label></section>' :
         '<button class="primary" data-action="peer" data-id="'+escape(profile.id)+'">Nhắn tin</button>')+
-      '<section class="profile-wall" aria-label="Bài viết đã đăng"><h2>Bài viết đã đăng</h2><div id="wall"></div></section><section id="comments" class="card" hidden></section>';
+      '<section class="profile-wall" aria-label="Bài viết đã đăng"><h2>Bài viết đã đăng</h2><div id="wall"></div></section>';
   }
   update();
 }
@@ -178,13 +225,19 @@ function update() {
   unreadBadge.textContent = unread>99 ? '99+' : unread;
   unreadBadge.setAttribute('aria-label',unread+' tin nhắn chưa đọc');
   if (page === 'feed') {
-    const posts = state.shared ? [state.shared,...state.posts.filter(post => post.id!==state.shared.id)] : state.posts;
-    patch('#posts',posts.map(postCard).join('') || '<div class="empty-state"><span aria-hidden="true">◈</span><h2>Chưa có bài viết</h2><p>Chia sẻ bài đầu tiên để bắt đầu.</p></div>');
+    patch('#posts',state.posts.map(post => postCard(post)).join('') || '<div class="empty-state"><span aria-hidden="true">◈</span><h2>Chưa có bài viết</h2><p>Chia sẻ bài đầu tiên để bắt đầu.</p></div>');
+  }
+  if (page === 'post') {
+    const detail = state.detailId === openPost ? state.shared :
+      [...state.posts,...state.wall].find(post => post.id === openPost);
+    patch('#post-detail',detail ? postCard(detail,true) :
+      '<p class="muted">'+(state.detailId === openPost?'Không tìm thấy bài viết.':'Đang tải bài viết…')+'</p>');
+    main.querySelector('#comments').hidden = !detail;
   }
   if (page === 'profile') {
     patch('.profile-card',profileSummary(currentProfile()));
     const wall = state.wallProfile === currentProfile().id ? state.wall : [];
-    patch('#wall',wall.map(postCard).join('') || '<p class="muted">Chưa có bài viết.</p>');
+    patch('#wall',wall.map(post => postCard(post)).join('') || '<p class="muted">Chưa có bài viết.</p>');
   }
   if (page === 'nearby') renderNearby();
   if (page === 'chat') {
@@ -219,11 +272,13 @@ async function refresh() {
   poll = (async () => {
     const selected = peer;
     const wallProfile = page === 'profile' && state ? currentProfile().id : '';
+    const detailId = page === 'post' ? openPost : null;
     const query = new URLSearchParams({peer:selected,after:cursor,active:visible()?'1':'0'});
     if (wallProfile) query.set('profile',wallProfile);
-    if (sharedId) query.set('post',sharedId);
+    if (detailId) query.set('post',detailId);
     const next = await api('state?'+query);
     next.wallProfile = wallProfile;
+    next.detailId = detailId;
     const first = !state;
     if (peer !== selected) {
       next.messages = state?.messages || [];
@@ -242,7 +297,7 @@ async function refresh() {
         api('read',{peer,id:last.id}).catch(() => { if (markedRead === last.id) markedRead = 0; });
       }
     }
-    if (openPost) await loadComments(openPost).catch(() => {});
+    if (openPost && page === 'post') await loadComments(openPost).catch(() => {});
     for (const signal of next.signals) {
       cursor = signal.id;
       try { await receive(signal); }
@@ -402,24 +457,127 @@ async function receive(row) {
 }
 async function loadComments(id) {
   const result = await api('comments?id='+id);
-  if (openPost !== id || !main.querySelector('#comments')) return;
-  patch('#comment-list',result.comments.map(comment =>
-    '<article class="comment"><strong>'+escape(comment.name)+'</strong> <small>'+time(comment.at)+'</small><p>'+escape(comment.body)+'</p></article>'
-  ).join('') || '<p class="muted">Chưa có bình luận.</p>');
+  if (openPost !== id || page !== 'post') return;
+  const replies = new Map();
+  for (const comment of result.comments) {
+    if (comment.thread !== null) {
+      if (!replies.has(comment.thread)) replies.set(comment.thread,[]);
+      replies.get(comment.thread).push(comment);
+    }
+  }
+  const threads = result.comments.filter(comment => !comment.thread).map(comment =>
+    '<div class="comment-thread">'+commentCard(comment)+
+    (replies.has(comment.id)?'<div class="comment-replies">'+replies.get(comment.id).map(commentCard).join('')+'</div>':'')+'</div>');
+  patch('#comment-list',threads.join('') || '<p class="muted">Chưa có bình luận.</p>');
 }
-function openComments(id) {
+function commentCard(comment) {
+  return '<article class="comment"><button class="comment-author" data-action="view-profile" data-id="'+escape(comment.author)+'">'+escape(comment.name)+'</button> <small>'+time(comment.at)+'</small><p>'+
+    (comment.replyName?'<span class="reply-name">@'+escape(comment.replyName)+'</span> ':'')+escape(comment.body)+'</p>'+
+    '<button data-action="reply" data-id="'+comment.id+'" data-name="'+escape(comment.name)+'">Trả lời</button></article>';
+}
+async function fetchReactors(list) {
+  const params = new URLSearchParams({id:list.id,kind:list.kind,after:list.next || ''});
+  const more = reactorsDialog.querySelector('[data-action="more-reactors"]');
+  more.disabled = true;
+  try {
+    const result = await api('reactions?'+params);
+    if (reactorsPage !== list) return;
+    list.people.push(...result.people);
+    list.next = result.next;
+    reactorsDialog.querySelector('#reaction-people').innerHTML = list.people.map(user => {
+      const [icon,label] = postReactions[user.kind];
+      return '<li><button class="profile-link" data-action="view-profile" data-id="'+escape(user.id)+'">'+
+        avatar(user.name,user)+'<strong>'+escape(user.name)+'</strong></button><span title="'+label+'">'+icon+' <small>'+label+'</small></span></li>';
+    }).join('') || '<li>Chưa có lượt bày tỏ cảm xúc.</li>';
+    more.hidden = !result.next;
+  } finally {
+    if (reactorsPage === list) more.disabled = false;
+  }
+}
+async function openReactors(id,kind = '') {
+  const list = {id,kind,people:[],next:null};
+  reactorsPage = list;
+  if (!reactorsDialog.open) reactorsDialog.showModal();
+  reactorsDialog.querySelector('#reaction-people').innerHTML = '<li>Đang tải…</li>';
+  reactorsDialog.querySelector('[data-action="more-reactors"]').hidden = true;
+  reactorFilter.innerHTML = '<option value="">Tất cả</option>'+Object.entries(postReactions)
+    .map(([key,[icon,label]]) => '<option value="'+key+'">'+icon+' '+label+'</option>').join('');
+  reactorFilter.value = kind;
+  await fetchReactors(list);
+}
+reactorFilter.addEventListener('change',async () => {
+  if (!reactorsPage) return;
+  try { await openReactors(reactorsPage.id,reactorFilter.value); }
+  catch (error) { inform(error.message); }
+});
+function setReply(id,name) {
+  replyTo = id || null;
+  patch('#reply-context',replyTo ?
+    '<div class="row spread reply-context"><span>Trả lời <strong>'+escape(name)+'</strong></span><button type="button" data-action="cancel-reply" aria-label="Hủy trả lời">×</button></div>' : '');
+  if (replyTo) main.querySelector('[data-form="comment"] input').focus();
+}
+function openPostPage(id) {
+  if (!Number.isSafeInteger(id) || id<1) return;
+  if (page === 'post' && openPost === id) {
+    main.querySelector('[data-form="comment"] input').focus();
+    return;
+  }
+  postReturn = {page,profilePeer};
+  history.pushState({gapPost:true},'','/?post='+id);
+  enterPost(id);
+}
+function enterPost(id) {
   openPost = id;
-  const panel = main.querySelector('#comments');
-  panel.hidden = false;
-  panel.innerHTML = '<div class="row spread"><h2>Bình luận</h2><button data-action="close-comments">Đóng</button></div><div id="comment-list" aria-live="polite"></div><form data-form="comment"><label>Viết bình luận<input name="body" maxlength="500" required></label><button class="primary">Gửi bình luận</button></form>';
-  panel.scrollIntoView({block:'nearest'});
-  return loadComments(id);
+  replyTo = null;
+  page = 'post';
+  if (state) render();
+  window.scrollTo(0,0);
+  void refresh();
+}
+function clearPostRoute() {
+  if (page === 'post') history.replaceState(null,'','/');
+  openPost = null;
+  replyTo = null;
+  postReturn = null;
+}
+function returnFromPost() {
+  page = postReturn?.page || 'feed';
+  profilePeer = postReturn?.profilePeer || '';
+  openPost = null;
+  replyTo = null;
+  postReturn = null;
+  render();
+  void refresh();
+}
+window.addEventListener('popstate',() => {
+  const id = postFromUrl();
+  if (id && (page !== 'post' || id !== openPost)) enterPost(id);
+  else if (!id && page === 'post') returnFromPost();
+});
+function updateAttachment(file) {
+  if (attachmentUrl) URL.revokeObjectURL(attachmentUrl);
+  attachmentUrl = file ? URL.createObjectURL(file) : null;
+  const preview = main.querySelector('#attachment-preview');
+  if (!preview) return;
+  const image = preview.querySelector('img');
+  preview.hidden = !file;
+  if (attachmentUrl) image.src = attachmentUrl;
+  else image.removeAttribute('src');
+}
+async function publishPost(form) {
+  const data = new FormData(form);
+  const file = data.get('media');
+  if (!file?.size) data.delete('media');
+  const response = await fetch('/api/post',{method:'POST',headers:{Authorization:'Bearer '+token},body:data});
+  if (response.status === 413) throw new Error('Tệp quá lớn đối với máy chủ. Hãy thử một ảnh hoặc GIF nhỏ hơn.');
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
 }
 async function sharePost(id) {
   const url = new URL('/',location.origin);
   url.searchParams.set('post',id);
   if (navigator.share) {
-    try { await navigator.share({title:'Bài viết trên Gặp',url:url.href}); return; }
+    try { await navigator.share({title:'Gặp — Giao lưu và kết bạn',url:url.href}); return; }
     catch (error) { if (error.name === 'AbortError') return; }
   }
   try {
@@ -512,6 +670,14 @@ main.addEventListener('change',async event => {
     return prepareSound();
   }
   if (!input.matches('input[type=file]')) return;
+  if (input.name === 'media') {
+    if (input.files[0]?.size > 4*1024*1024) {
+      input.value = '';
+      inform('Ảnh, icon hoặc GIF phải nhỏ hơn 4 MB.');
+    }
+    updateAttachment(input.files[0]);
+    return;
+  }
   input.disabled = true;
   try { await uploadPhoto(input); }
   catch (error) { inform(error.message); }
@@ -519,8 +685,9 @@ main.addEventListener('change',async event => {
 });
 function showProfile(id = '') {
   if (id && !person(id)) return;
+  if (reactorsDialog.open) reactorsDialog.close();
   profilePeer = id === state.me.id ? '' : id;
-  openPost = null;
+  clearPostRoute();
   page = 'profile';
   render();
   void refresh();
@@ -532,8 +699,8 @@ function openConversation(id) {
   peer = id;
   lastTyping = 0;
   state.typing = false;
+  clearPostRoute();
   page = 'chat';
-  openPost = null;
   markedRead = 0;
   state.messages = [];
   render();
@@ -544,7 +711,7 @@ nav.addEventListener('click',event => {
   if (next === 'profile') {
     if (page !== 'profile' || profilePeer) showProfile();
   } else if (next === 'chat' && page === 'chat' && peer) closeConversation();
-  else if (next && next !== page) { page = next; openPost = null; render(); void refresh(); }
+  else if (next && next !== page) { clearPostRoute(); page = next; render(); void refresh(); }
 });
 function closeConversation() {
   peer = '';
@@ -570,7 +737,7 @@ document.addEventListener('click',async event => {
         break;
       }
       case 'emoji': {
-        const input = main.querySelector('.chat-form input');
+        const input = main.querySelector('.chat-form input, #post-body');
         const emoji = button.textContent;
         if (input.value.length - (input.selectionEnd-input.selectionStart) + emoji.length <= input.maxLength) {
           input.setRangeText(emoji,input.selectionStart,input.selectionEnd,'end');
@@ -579,17 +746,38 @@ document.addEventListener('click',async event => {
         input.dispatchEvent(new Event('input',{bubbles:true}));
         break;
       }
+      case 'remove-attachment':
+        main.querySelector('input[name="media"]').value = '';
+        updateAttachment();
+        break;
+      case 'open-post':
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openPostPage(Number(button.dataset.id));
+        break;
       case 'share': await sharePost(Number(button.dataset.id)); break;
+      case 'reactors': await openReactors(Number(button.dataset.id)); break;
+      case 'more-reactors': if (reactorsPage?.next) await fetchReactors(reactorsPage); break;
+      case 'reaction-picker': {
+        const id = Number(button.dataset.id);
+        reactionPicker = reactionPicker === id ? null : id;
+        update();
+        break;
+      }
       case 'nearby-on': await setNearby(true); break;
       case 'nearby-off': await setNearby(false); break;
-      case 'comments': await openComments(Number(button.dataset.id)); break;
-      case 'close-comments':
-        openPost = null;
-        main.querySelector('#comments').hidden = true;
+      case 'comments': openPostPage(Number(button.dataset.id)); break;
+      case 'back-post':
+        if (history.state?.gapPost) history.back();
+        else { history.replaceState(null,'','/'); returnFromPost(); }
         break;
+      case 'reply': setReply(Number(button.dataset.id),button.dataset.name); break;
+      case 'cancel-reply': setReply(); break;
       case 'like':
+      case 'react':
         button.disabled = true;
-        await api('like',{id:Number(button.dataset.id),liked:button.dataset.liked === 'false'});
+        reactionPicker = null;
+        await api('like',{id:Number(button.dataset.id),reaction:button.dataset.kind || (button.dataset.liked === 'false'?'like':null)});
         await refresh();
         break;
       case 'dial':
@@ -606,25 +794,33 @@ document.addEventListener('click',async event => {
       }
     }
   } catch (error) { inform(error.message); }
-  finally { button.disabled = false; }
+  finally { if (button instanceof HTMLButtonElement) button.disabled = false; }
 });
 main.addEventListener('submit',async event => {
   event.preventDefault();
   const form = event.target;
   const action = form.dataset.form;
   const input = Object.fromEntries(new FormData(form));
-  const button = form.querySelector('button');
+  const button = form.querySelector('button.primary');
   if (button.disabled) return;
   button.disabled = true;
   try {
     if (action === 'join') {
       ({token} = await api('join',input));
       localStorage.setItem('gap-token',token);
+    } else if (action === 'post') {
+      await publishPost(form);
+      form.reset();
+      if (form.isConnected) updateAttachment();
     } else {
       if (action === 'message') input.to = peer;
-      if (action === 'comment') input.id = openPost;
+      if (action === 'comment') {
+        input.id = openPost;
+        if (replyTo) input.replyTo = replyTo;
+      }
       await api(action,input);
       if (action !== 'profile') form.reset();
+      if (action === 'comment' && form.isConnected) setReply();
     }
     await refresh();
     if (action === 'profile' && page === 'profile') { render(); inform('Đã lưu hồ sơ.'); }

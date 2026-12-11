@@ -146,10 +146,17 @@ public final class MainActivity extends Activity {
                 if (view != browser || view.getUrl() == null || !sameOrigin(Uri.parse(view.getUrl()))) return false;
                 if (photoSelection != null) photoSelection.onReceiveValue(null);
                 photoSelection = callback;
+                boolean postMedia = false;
+                for (String accepted : params.getAcceptTypes()) {
+                    if (accepted.contains("image/gif")) postMedia = true;
+                }
+                String[] formats = postMedia
+                    ? new String[]{"image/jpeg","image/png","image/webp","image/gif","image/vnd.microsoft.icon","image/x-icon"}
+                    : new String[]{"image/jpeg","image/png","image/webp"};
                 Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("image/*")
-                    .putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/jpeg","image/png","image/webp"});
+                    .putExtra(Intent.EXTRA_MIME_TYPES,formats);
                 try {
                     startActivityForResult(picker, IMAGE_PICKER);
                 } catch (ActivityNotFoundException error) {
@@ -190,11 +197,16 @@ public final class MainActivity extends Activity {
         photo.setImageResource(R.drawable.welcome);
         photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
         launchScreen.addView(photo,new LinearLayout.LayoutParams(-1,dp(210)));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.gap_icon);
+        LinearLayout.LayoutParams mark = new LinearLayout.LayoutParams(dp(46),dp(46));
+        mark.topMargin = dp(18);
+        launchScreen.addView(logo,mark);
         TextView brand = text("Gặp", 30);
         brand.setTypeface(null,Typeface.BOLD);
         brand.setTextColor(PURPLE);
-        brand.setPadding(0,dp(14),0,0);
         launchScreen.addView(brand);
+        launchScreen.addView(text("Giao lưu và kết bạn", 15));
         content.addView(launchScreen,new FrameLayout.LayoutParams(-1,-1));
         browser.loadUrl(OPEN_INBOX.equals(getIntent().getAction()) ? inboxUrl() : endpoint.toString());
     }

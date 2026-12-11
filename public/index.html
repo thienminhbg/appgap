@@ -4,21 +4,35 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#faf8ff">
-  <title>Gặp · Trò chuyện và kết bạn</title>
-  <link rel="stylesheet" href="/style.css?v=3">
-  <script src="/app.js?v=3" defer></script>
+  <title>Gặp — Giao lưu và kết bạn</title>
+  <link rel="stylesheet" href="/style.css?v=4">
+  <script src="/app.js?v=4" defer></script>
 </head>
 <body>
   <div class="shell">
-    <header class="app-header"><a href="/" class="brand" aria-label="Gặp, trang chủ"><span class="brand-mark" aria-hidden="true">✦</span>gặp<span class="brand-dot">.</span></a><button id="identity" class="identity" data-action="my-profile" aria-label="Mở trang cá nhân" hidden></button></header>
+    <div class="masthead">
+      <header class="app-header">
+        <a href="/" class="brand" aria-label="Gặp – Giao lưu và kết bạn, trang chủ">
+          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <span class="brand-words"><strong>Gặp</strong><span>Giao lưu và kết bạn</span></span>
+        </a>
+        <button id="identity" class="identity" data-action="my-profile" aria-label="Mở trang cá nhân" hidden></button>
+      </header>
+      <nav id="nav" aria-label="Điều hướng" hidden>
+        <button data-page="feed"><i class="nav-icon icon-feed" aria-hidden="true"></i><span>Bảng tin</span></button>
+        <button data-page="chat"><i class="nav-icon icon-chat" aria-hidden="true"></i><span>Tin nhắn</span><span id="unread-badge" class="unread" hidden></span></button>
+        <button data-page="nearby"><i class="nav-icon icon-nearby" aria-hidden="true"></i><span>Quanh đây</span></button>
+        <button data-page="profile"><i class="nav-icon icon-profile" aria-hidden="true"></i><span>Cá nhân</span></button>
+      </nav>
+    </div>
     <main id="main"></main>
-    <nav id="nav" aria-label="Điều hướng" hidden>
-      <button data-page="feed"><i class="nav-icon icon-feed" aria-hidden="true"></i><span>Bảng tin</span></button>
-      <button data-page="chat"><i class="nav-icon icon-chat" aria-hidden="true"></i><span>Tin nhắn</span><span id="unread-badge" class="unread" hidden></span></button>
-      <button data-page="nearby"><i class="nav-icon icon-nearby" aria-hidden="true"></i><span>Quanh đây</span></button>
-      <button data-page="profile"><i class="nav-icon icon-profile" aria-hidden="true"></i><span>Cá nhân</span></button>
-    </nav>
     <p id="notice" role="status" hidden></p>
+    <dialog id="reactors-dialog" aria-labelledby="reactors-title">
+      <div class="row spread"><h2 id="reactors-title">Cảm xúc</h2><form method="dialog"><button aria-label="Đóng danh sách cảm xúc">×</button></form></div>
+      <label>Lọc theo cảm xúc<select id="reaction-filter"></select></label>
+      <ul id="reaction-people"></ul>
+      <button data-action="more-reactors" hidden>Xem thêm</button>
+    </dialog>
     <aside id="message-notice" aria-label="Thông báo tin nhắn mới" hidden>
       <button data-action="open-notice"></button>
       <button data-action="dismiss-notice" aria-label="Đóng thông báo">×</button>
