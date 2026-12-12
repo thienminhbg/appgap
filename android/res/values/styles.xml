@@ -1,9 +1,0 @@
-<resources>
-    <style name="GapTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#6734CF</item>
-        <item name="android:statusBarColor">#542AB0</item>
-        <item name="android:navigationBarColor">#241A3B</item>
-        <item name="android:windowBackground">#FAF8FF</item>
-    </style>
-</resources>
